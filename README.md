@@ -19,6 +19,7 @@ Mello（My Trello，也取 *mellow* 悠閒之意）是一個 Trello 風格的本
 | 到期提醒（due reminder） | 到期前 N 分鐘（預設 60 分鐘）跳一次提醒，到期時再跳一次；可以按「10 分後 / 1 小時後」延後（snooze），也可以直接按「完成」。程式沒開時錯過的提醒，下次啟動時會補跳 |
 | 篩選 / 排序 / 搜尋 | 全部、未完成、今天到期、已逾期、7 天內、重要；排序可選手動、到期日、重要性或建立時間 |
 | 視窗模式 | **釘在桌面**：視窗一直待在最底層，按 Win+D 也不會被收起；**一般視窗**；**最上層**（always on top） |
+| 主題（theme） | 預設（淺色柔和）、暗色（午夜）、Y2K（千禧糖果），在「設定 → 主題」切換；看板背景色也可以自訂 |
 | 外觀 | 透明度、欄寬、看板背景色都可以在「設定」調整 |
 | 系統匣（tray） | 按 ✕ 只會收到系統匣；`Ctrl+Alt+B` 可以叫出或隱藏看板；開機自動啟動 |
 
@@ -40,6 +41,9 @@ Mello 是 DeskBoard 改名後的版本。第一次啟動 `Mello.exe` 時會自�
 
 確認一切正常後，可以刪掉舊的 `DeskBoard` 資料夾。
 
+## 版本
+目前版本顯示在「設定」視窗左下角。版號採用語意化版本（SemVer）`MAJOR.MINOR.PATCH`：修正錯誤時進 PATCH，新增功能時進 MINOR，不相容的變更才進 MAJOR。每個版本在 git 都有對應的 tag（例如 `v1.1.0`），變更內容請看 [CHANGELOG.md](CHANGELOG.md)。
+
 ## 開發
-- 原始碼只有一個檔案 `Mello.cs`，使用 C# 5 語法，目標是 .NET Framework 4.x。
+- 原始碼只有一個檔案 `Mello.cs`；版號定義在 `AppInfo.Version`，以及檔案開頭的 `AssemblyVersion`，使用 C# 5 語法，目標是 .NET Framework 4.x。
 - `data.json` 是個人資料，已經列在 `.gitignore`，不會進到 git。

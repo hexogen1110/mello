@@ -16,7 +16,9 @@ using System.Windows.Forms;
 using Microsoft.Win32;
 
 [assembly: System.Reflection.AssemblyTitle("Mello")]
-[assembly: System.Reflection.AssemblyVersion("1.0.0.0")]
+[assembly: System.Reflection.AssemblyVersion("1.1.0.0")]
+[assembly: System.Reflection.AssemblyFileVersion("1.1.0.0")]
+[assembly: System.Reflection.AssemblyInformationalVersion("1.1.0")]
 
 namespace Mello
 {
@@ -40,7 +42,7 @@ namespace Mello
         public Note()
         {
             Id = Guid.NewGuid().ToString("N"); Title = ""; Body = ""; Priority = 1;
-            Color = U.DefaultNoteColor; Created = U.NowStr(); Updated = Created;
+            Color = Theme.Current.Palette[0]; Created = U.NowStr(); Updated = Created;
         }
         public Note Clone() { return (Note)MemberwiseClone(); }
     }
@@ -62,7 +64,8 @@ namespace Mello
         public int ColumnWidth { get; set; }
         public bool ShowDone { get; set; }
         public bool AskedBackup { get; set; }
-        public string BoardColor { get; set; }
+        public string BoardColor { get; set; }   // null = 使用主題預設
+        public string Theme { get; set; }
         public string Filter { get; set; }
         public string Sort { get; set; }
         public int X { get; set; }
@@ -72,7 +75,7 @@ namespace Mello
         public Settings()
         {
             AutoBackup = true; KeepDays = 30; RemindBeforeMin = 60; PinMode = "desktop"; Opacity = 100;
-            ColumnWidth = 250; ShowDone = true; BoardColor = "#33414E"; Filter = "all"; Sort = "manual";
+            ColumnWidth = 250; ShowDone = true; BoardColor = null; Theme = "default"; Filter = "all"; Sort = "manual";
             X = -1; Y = -1;
         }
     }
@@ -88,6 +91,11 @@ namespace Mello
     }
 
     // ================================================================ 工具
+    public static class AppInfo
+    {
+        public const string Version = "1.1.0";   // 語意化版號 (SemVer)：MAJOR.MINOR.PATCH
+    }
+
     public static class U
     {
         public const string DefaultNoteColor = "#FFF59D";
@@ -289,6 +297,219 @@ namespace Mello
         }
     }
 
+    // ================================================================ 主題
+    public class Theme
+    {
+        public string Key, Name;
+        public bool Dark, Glossy;
+        public Color Board, Board2;               // Board2 不是 Empty 時畫漸層
+        public Color Column, ColumnHot, Hint;
+        public Color Bar, Bar2, BarText, BarBorder;
+        public Color Menu, MenuText, MenuHover, MenuBorder;
+        public Color Input, InputText;
+        public Color CardDarkBase;                // 深色主題：便籤顏色混入的底色
+        public Color AddCatBack, AddCatText;
+        public int CardRadius, HeaderRadius;
+        public string[] Palette;
+
+        public static readonly Theme[] All;
+        static Theme current;
+        public static Theme Current { get { return current ?? All[0]; } set { current = value; } }
+
+        static Color C(string h) { return ColorTranslator.FromHtml(h); }
+
+        static Theme()
+        {
+            All = new[] {
+                new Theme {
+                    Key = "default", Name = "預設（淺色柔和）",
+                    Board = C("#DDE3EA"), Board2 = C("#E9E4EE"),
+                    Column = C("#F5F6F8"), ColumnHot = C("#E3ECF8"), Hint = C("#9AA3AE"),
+                    Bar = C("#FBFBFD"), Bar2 = C("#F1F3F6"), BarText = C("#3A4552"), BarBorder = C("#D5DAE1"),
+                    Menu = C("#FFFFFF"), MenuText = C("#2E3640"), MenuHover = C("#E6EEF8"), MenuBorder = C("#C9D0D8"),
+                    Input = Color.White, InputText = C("#2E3640"),
+                    AddCatBack = C("#EEF1F5"), AddCatText = C("#5B6672"),
+                    CardRadius = 7, HeaderRadius = 6,
+                    Palette = new[] { "#FFF59D", "#FFCC80", "#F8BBD0", "#E1BEE7", "#BBDEFB", "#B2EBF2", "#C8E6C9", "#DCEDC8", "#EEEEEE", "#FFFFFF" } },
+                new Theme {
+                    Key = "dark", Name = "暗色（午夜）", Dark = true,
+                    Board = C("#0E131D"), Board2 = C("#141B2B"),
+                    Column = C("#1A2130"), ColumnHot = C("#22324D"), Hint = C("#6B778C"),
+                    Bar = C("#171D29"), Bar2 = C("#131925"), BarText = C("#D3DBE8"), BarBorder = C("#262F40"),
+                    Menu = C("#1C2331"), MenuText = C("#D8DFEA"), MenuHover = C("#2A3750"), MenuBorder = C("#323D52"),
+                    Input = C("#232B3B"), InputText = C("#E2E8F0"),
+                    CardDarkBase = C("#1F2635"),
+                    AddCatBack = C("#1A2130"), AddCatText = C("#9FB0C8"),
+                    CardRadius = 7, HeaderRadius = 6,
+                    Palette = new[] { "#FFE066", "#FFA94D", "#F783AC", "#B197FC", "#74C0FC", "#66D9E8", "#69DB7C", "#A9E34B", "#ADB5BD", "#F1F3F5" } },
+                new Theme {
+                    Key = "y2k", Name = "Y2K（千禧糖果）", Glossy = true,
+                    Board = C("#BFD3FF"), Board2 = C("#F2C4F4"),
+                    Column = C("#F7F3FF"), ColumnHot = C("#E8DDFF"), Hint = C("#9A86C9"),
+                    Bar = C("#FDFDFF"), Bar2 = C("#C9CEDD"), BarText = C("#3C2A73"), BarBorder = C("#A7AEC4"),
+                    Menu = C("#FBF8FF"), MenuText = C("#3C2A73"), MenuHover = C("#F2D9FF"), MenuBorder = C("#B9A6E8"),
+                    Input = Color.White, InputText = C("#3C2A73"),
+                    AddCatBack = C("#FFFFFF"), AddCatText = C("#7A4FD9"),
+                    CardRadius = 12, HeaderRadius = 14,
+                    Palette = new[] { "#FFB3F0", "#FF8FD8", "#B5F2FF", "#8FD3FF", "#D9C2FF", "#C7FFB0", "#FFF3A3", "#FFD1A8", "#E3E6EE", "#FFFFFF" } },
+            };
+        }
+
+        public static Theme Find(string key) { return All.FirstOrDefault(t => t.Key == key); }
+        public static Theme Get(string key) { return Find(key) ?? All[0]; }
+
+        /// 便籤在此主題下實際顯示的底色
+        public Color CardBack(Color noteColor, bool done)
+        {
+            var bg = Dark ? U.Blend(noteColor, CardDarkBase, 0.72) : noteColor;
+            if (done) bg = U.Blend(bg, Dark ? C("#262C38") : C("#E4E4E4"), 0.65);
+            return bg;
+        }
+
+        /// 在亮或暗底色上都看得清楚的強調色（逾期紅、將到期橘）
+        public static Color Readable(Color c, Color bg)
+        {
+            return U.TextOn(bg) == Color.White ? U.Blend(c, Color.White, 0.45) : c;
+        }
+
+        public static void FillGloss(Graphics g, GraphicsPath path, Rectangle r, Color c)
+        {
+            using (var lg = new LinearGradientBrush(new Rectangle(r.X, r.Y - 1, r.Width, r.Height + 2), U.Blend(c, Color.White, 0.6), c, LinearGradientMode.Vertical))
+                g.FillPath(lg, path);
+            var top = new Rectangle(r.X + 2, r.Y + 1, r.Width - 4, Math.Max(2, r.Height / 2 - 1));
+            var state = g.Save();
+            g.SetClip(path);
+            using (var hp = U.RoundRect(top, Math.Max(2, Math.Min(top.Height / 2, U.S(8)))))
+            using (var hb = new LinearGradientBrush(new Rectangle(top.X, top.Y - 1, top.Width, top.Height + 2), Color.FromArgb(150, 255, 255, 255), Color.FromArgb(10, 255, 255, 255), LinearGradientMode.Vertical))
+                g.FillPath(hb, hp);
+            g.Restore(state);
+        }
+
+        public void ApplyTo(ToolStripComboBox cb)
+        {
+            cb.ComboBox.FlatStyle = Dark ? FlatStyle.Flat : FlatStyle.Standard;
+            cb.ComboBox.BackColor = Input; cb.ComboBox.ForeColor = InputText;
+        }
+        public void ApplyTo(ToolStripTextBox tb)
+        {
+            tb.BorderStyle = BorderStyle.FixedSingle;
+            tb.BackColor = Input; tb.ForeColor = InputText;
+        }
+    }
+
+    public class ThemeColors : ProfessionalColorTable
+    {
+        Theme t;
+        public ThemeColors(Theme t) { this.t = t; UseSystemColors = false; }
+        public override Color ToolStripDropDownBackground { get { return t.Menu; } }
+        public override Color ImageMarginGradientBegin { get { return t.Menu; } }
+        public override Color ImageMarginGradientMiddle { get { return t.Menu; } }
+        public override Color ImageMarginGradientEnd { get { return t.Menu; } }
+        public override Color MenuBorder { get { return t.MenuBorder; } }
+        public override Color MenuItemBorder { get { return t.MenuBorder; } }
+        public override Color MenuItemSelected { get { return t.MenuHover; } }
+        public override Color MenuItemSelectedGradientBegin { get { return t.MenuHover; } }
+        public override Color MenuItemSelectedGradientEnd { get { return t.MenuHover; } }
+        public override Color MenuItemPressedGradientBegin { get { return t.MenuHover; } }
+        public override Color MenuItemPressedGradientEnd { get { return t.MenuHover; } }
+        public override Color ButtonSelectedHighlight { get { return t.MenuHover; } }
+        public override Color ButtonSelectedGradientBegin { get { return t.MenuHover; } }
+        public override Color ButtonSelectedGradientMiddle { get { return t.MenuHover; } }
+        public override Color ButtonSelectedGradientEnd { get { return t.MenuHover; } }
+        public override Color ButtonSelectedBorder { get { return t.MenuBorder; } }
+        public override Color ButtonPressedGradientBegin { get { return U.Blend(t.MenuHover, t.MenuBorder, 0.4); } }
+        public override Color ButtonPressedGradientMiddle { get { return U.Blend(t.MenuHover, t.MenuBorder, 0.4); } }
+        public override Color ButtonPressedGradientEnd { get { return U.Blend(t.MenuHover, t.MenuBorder, 0.4); } }
+        public override Color ButtonPressedBorder { get { return t.MenuBorder; } }
+        public override Color CheckBackground { get { return t.MenuHover; } }
+        public override Color CheckSelectedBackground { get { return t.MenuHover; } }
+        public override Color CheckPressedBackground { get { return t.MenuHover; } }
+        public override Color SeparatorDark { get { return t.MenuBorder; } }
+        public override Color SeparatorLight { get { return t.Menu; } }
+        public override Color StatusStripGradientBegin { get { return t.Bar; } }
+        public override Color StatusStripGradientEnd { get { return t.Bar2; } }
+        public override Color ToolStripBorder { get { return t.BarBorder; } }
+    }
+
+    public class ThemeRenderer : ToolStripProfessionalRenderer
+    {
+        Theme t;
+        public ThemeRenderer(Theme t) : base(new ThemeColors(t)) { this.t = t; RoundedEdges = false; }
+
+        protected override void OnRenderToolStripBackground(ToolStripRenderEventArgs e)
+        {
+            if (e.ToolStrip is ToolStripDropDown) { base.OnRenderToolStripBackground(e); return; }
+            var r = new Rectangle(Point.Empty, e.ToolStrip.Size);
+            bool statusBar = e.ToolStrip is StatusStrip;
+            Color a = statusBar ? t.Bar2 : t.Bar, b = statusBar ? t.Bar : t.Bar2;
+            using (var lg = new LinearGradientBrush(new Rectangle(0, -1, Math.Max(1, r.Width), r.Height + 2), a, b, LinearGradientMode.Vertical))
+                e.Graphics.FillRectangle(lg, r);
+            if (t.Glossy && !statusBar)
+                using (var hb = new SolidBrush(Color.FromArgb(90, 255, 255, 255)))
+                    e.Graphics.FillRectangle(hb, 0, 0, r.Width, r.Height / 2);
+        }
+
+        protected override void OnRenderToolStripBorder(ToolStripRenderEventArgs e)
+        {
+            if (e.ToolStrip is ToolStripDropDown) { base.OnRenderToolStripBorder(e); return; }
+            using (var p = new Pen(t.BarBorder))
+            {
+                if (e.ToolStrip is StatusStrip) e.Graphics.DrawLine(p, 0, 0, e.ToolStrip.Width, 0);
+                else e.Graphics.DrawLine(p, 0, e.ToolStrip.Height - 1, e.ToolStrip.Width, e.ToolStrip.Height - 1);
+            }
+        }
+
+        protected override void OnRenderItemText(ToolStripItemTextRenderEventArgs e)
+        {
+            bool menu = e.ToolStrip is ToolStripDropDown;
+            var c = menu ? t.MenuText : t.BarText;
+            if (e.Item.ForeColor == Color.Firebrick) c = Theme.Readable(Color.Firebrick, menu ? t.Menu : t.Bar);
+            if (!e.Item.Enabled) c = U.Blend(c, menu ? t.Menu : t.Bar, 0.55);
+            e.TextColor = c;
+            base.OnRenderItemText(e);
+        }
+
+        protected override void OnRenderArrow(ToolStripArrowRenderEventArgs e)
+        {
+            e.ArrowColor = (e.Item != null && e.Item.Owner is ToolStripDropDown) ? t.MenuText : t.BarText;
+            base.OnRenderArrow(e);
+        }
+
+        protected override void OnRenderItemCheck(ToolStripItemImageRenderEventArgs e)
+        {
+            var r = e.ImageRectangle;
+            using (var b = new SolidBrush(t.MenuHover)) e.Graphics.FillRectangle(b, r);
+            using (var p = new Pen(t.MenuText, 2f))
+            {
+                e.Graphics.SmoothingMode = SmoothingMode.AntiAlias;
+                e.Graphics.DrawLines(p, new[] { new Point(r.X + r.Width / 4, r.Y + r.Height / 2), new Point(r.X + r.Width / 2 - 1, r.Bottom - r.Height / 4), new Point(r.Right - r.Width / 5, r.Y + r.Height / 4) });
+            }
+        }
+    }
+
+    /// 看板底板：支援漸層背景
+    public class BoardPanel : FlowLayoutPanel
+    {
+        public Color Back1, Back2;
+        public BoardPanel()
+        {
+            DoubleBuffered = true;
+            SetStyle(ControlStyles.ResizeRedraw, true);
+            Scroll += (s, e) => Invalidate();
+        }
+        protected override void OnMouseWheel(MouseEventArgs e) { base.OnMouseWheel(e); Invalidate(); }
+        protected override void OnPaintBackground(PaintEventArgs e)
+        {
+            var r = ClientRectangle;
+            if (r.Width <= 0 || r.Height <= 0) return;
+            if (Back2.IsEmpty || Back2 == Back1)
+                using (var b = new SolidBrush(Back1)) e.Graphics.FillRectangle(b, r);
+            else
+                using (var lg = new LinearGradientBrush(new Rectangle(0, -1, r.Width, r.Height + 2), Back1, Back2, LinearGradientMode.Vertical))
+                    e.Graphics.FillRectangle(lg, r);
+        }
+    }
+
     // ================================================================ 儲存 / 備份
     public class Store
     {
@@ -316,6 +537,8 @@ namespace Mello
             if (d.Categories == null) d.Categories = new List<Category>();
             if (d.Notes == null) d.Notes = new List<Note>();
             if (d.Settings == null) d.Settings = new Settings();
+            if (d.Version < 2 && d.Settings.BoardColor == "#33414E") d.Settings.BoardColor = null;   // 舊版預設色 → 改用主題
+            if (string.IsNullOrEmpty(d.Settings.Theme) || Theme.Find(d.Settings.Theme) == null) d.Settings.Theme = "default";
             d.Categories.RemoveAll(c => c == null || string.IsNullOrWhiteSpace(c.Name));
             d.Notes.RemoveAll(n => n == null);
             if (d.Categories.Count == 0) d.Categories.Add(new Category { Name = "待辦", Color = "#90CAF9" });
@@ -332,7 +555,7 @@ namespace Mello
 
         static AppData Default()
         {
-            var d = new AppData { Version = 1, Settings = new Settings() };
+            var d = new AppData { Version = 2, Settings = new Settings() };
             d.Categories = new List<Category> {
                 new Category { Name = "待辦", Color = "#90CAF9" },
                 new Category { Name = "進行中", Color = "#FFB74D" },
@@ -372,7 +595,7 @@ namespace Mello
 
         public void Save()
         {
-            Data.Version = 1;
+            Data.Version = 2;
             Data.SavedAt = U.NowStr();
             Data.SavedBy = Environment.MachineName;
             string json = Ser().Serialize(Data);
@@ -494,6 +717,24 @@ namespace Mello
         [DllImport("user32.dll")] public static extern bool PostMessage(IntPtr h, int msg, IntPtr w, IntPtr l);
         [DllImport("user32.dll")] public static extern bool DestroyIcon(IntPtr h);
         [DllImport("user32.dll")] public static extern IntPtr GetForegroundWindow();
+        [DllImport("dwmapi.dll")] static extern int DwmSetWindowAttribute(IntPtr h, int attr, ref int val, int size);
+        [DllImport("uxtheme.dll", CharSet = CharSet.Unicode)] static extern int SetWindowTheme(IntPtr h, string app, string idList);
+
+        public static void DarkTitleBar(IntPtr h, bool dark)
+        {
+            try
+            {
+                int v = dark ? 1 : 0;
+                if (DwmSetWindowAttribute(h, 20, ref v, 4) != 0) DwmSetWindowAttribute(h, 19, ref v, 4);
+            }
+            catch { }
+        }
+        public static void DarkScrollbars(Control c, bool dark)
+        {
+            if (c == null) return;
+            EventHandler apply = (s, e) => { try { SetWindowTheme(c.Handle, dark ? "DarkMode_Explorer" : "Explorer", null); } catch { } };
+            if (c.IsHandleCreated) apply(null, null); else c.HandleCreated += apply;
+        }
         [DllImport("user32.dll")] public static extern uint GetWindowThreadProcessId(IntPtr h, out uint pid);
 
         /// 目前前景視窗是否屬於本程式（看板、對話框、選單、提醒）
@@ -553,7 +794,7 @@ namespace Mello
     public class BoardForm : Form
     {
         public Store Store;
-        FlowLayoutPanel host;
+        BoardPanel host;
         ToolStrip bar;
         ToolStripComboBox filterBox, sortBox, pinBox;
         ToolStripTextBox searchBox;
@@ -589,7 +830,8 @@ namespace Mello
             KeyPreview = true;
             RestoreBounds_();
 
-            host = new FlowLayoutPanel
+            Theme.Current = Theme.Get(Cfg.Theme);
+            host = new BoardPanel
             {
                 Dock = DockStyle.Fill, FlowDirection = FlowDirection.LeftToRight, WrapContents = false,
                 AutoScroll = true, Padding = new Padding(U.S(6)),
@@ -641,7 +883,19 @@ namespace Mello
 
         void ApplyLook()
         {
-            host.BackColor = U.ParseColor(Cfg.BoardColor, Color.FromArgb(51, 65, 78));
+            var t = Theme.Current = Theme.Get(Cfg.Theme);
+            var rdr = new ThemeRenderer(t);
+            ToolStripManager.Renderer = rdr;
+            bar.Renderer = rdr; status.Renderer = rdr;
+            if (tray != null && tray.ContextMenuStrip != null) tray.ContextMenuStrip.Renderer = rdr;
+            if (string.IsNullOrEmpty(Cfg.BoardColor)) { host.Back1 = t.Board; host.Back2 = t.Board2; }
+            else { host.Back1 = U.ParseColor(Cfg.BoardColor, t.Board); host.Back2 = Color.Empty; }
+            host.BackColor = host.Back1;
+            host.Invalidate();
+            if (filterBox != null) { t.ApplyTo(filterBox); t.ApplyTo(sortBox); t.ApplyTo(pinBox); t.ApplyTo(searchBox); }
+            bar.Invalidate(); status.Invalidate();
+            if (IsHandleCreated) NativeMethods.DarkTitleBar(Handle, t.Dark);
+            NativeMethods.DarkScrollbars(host, t.Dark);
             double op = Math.Max(40, Math.Min(100, Cfg.Opacity)) / 100.0;
             Opacity = op;
         }
@@ -718,6 +972,7 @@ namespace Mello
         protected override void OnHandleCreated(EventArgs e)
         {
             base.OnHandleCreated(e);
+            NativeMethods.DarkTitleBar(Handle, Theme.Current.Dark);
             try
             {
                 NativeMethods.RegisterHotKey(Handle, 1, NativeMethods.MOD_CONTROL | NativeMethods.MOD_ALT | NativeMethods.MOD_NOREPEAT, (uint)Keys.N);
@@ -1087,13 +1342,13 @@ namespace Mello
                 var col = new ColumnPanel(this, cat, VisibleNotes(cat.Name).ToList(), U.S(Math.Max(170, Math.Min(500, Cfg.ColumnWidth))), h);
                 host.Controls.Add(col);
             }
+            var th = Theme.Current;
             var addCat = new Button
             {
                 Text = "＋ 新增類別", Width = U.S(130), Height = U.S(36), FlatStyle = FlatStyle.Flat,
-                ForeColor = Color.White, Margin = new Padding(U.S(6)), Cursor = Cursors.Hand
+                ForeColor = th.AddCatText, BackColor = th.AddCatBack, Margin = new Padding(U.S(6)), Cursor = Cursors.Hand
             };
-            addCat.FlatAppearance.BorderColor = Color.FromArgb(140, 255, 255, 255);
-            addCat.BackColor = U.Blend(host.BackColor, Color.White, 0.18);
+            addCat.FlatAppearance.BorderColor = U.Blend(th.AddCatBack, th.AddCatText, 0.35);
             addCat.Click += (s, e) => AddCategory();
             host.Controls.Add(addCat);
             host.ResumeLayout(true);
@@ -1139,7 +1394,7 @@ namespace Mello
         void EnsureCategory(string name)
         {
             if (string.IsNullOrWhiteSpace(name) || FindCat(name) != null) return;
-            Store.Data.Categories.Add(new Category { Name = name, Color = U.Palette[Store.Data.Categories.Count % U.Palette.Length] });
+            Store.Data.Categories.Add(new Category { Name = name, Color = Theme.Current.Palette[Store.Data.Categories.Count % Theme.Current.Palette.Length] });
         }
 
         public void NewNote(string cat)
@@ -1348,7 +1603,7 @@ namespace Mello
         Panel header;
         List<Note> notes;
         const string Prefix = "MelloNote:";
-        Color normalBack = Color.FromArgb(238, 240, 243);
+        Color normalBack = Theme.Current.Column;
 
         public ColumnPanel(BoardForm b, Category cat, List<Note> notes, int width, int height)
         {
@@ -1369,7 +1624,7 @@ namespace Mello
             {
                 Text = "＋", Dock = DockStyle.Right, Width = U.S(32), TextAlign = ContentAlignment.MiddleCenter,
                 Font = new Font(U.UiFont.FontFamily, 12f, FontStyle.Bold), Cursor = Cursors.Hand, BackColor = Color.Transparent,
-                ForeColor = U.TextOn(U.ParseColor(cat.Color, Color.Gray))
+                ForeColor = Theme.Current.Dark ? Theme.Current.BarText : U.TextOn(U.ParseColor(cat.Color, Color.Gray))
             };
             new ToolTip().SetToolTip(add, "在「" + cat.Name + "」新增便籤");
             add.Click += (s, e) => board.NewNote(Cat.Name);
@@ -1382,6 +1637,8 @@ namespace Mello
             };
             Controls.Add(List);
             Controls.Add(header);
+            header.BackColor = normalBack;
+            NativeMethods.DarkScrollbars(List, Theme.Current.Dark);
 
             int cardW = width - Padding.Horizontal - SystemInformation.VerticalScrollBarWidth - U.S(6);
             List.SuspendLayout();
@@ -1397,7 +1654,7 @@ namespace Mello
                 var hint = new Label
                 {
                     Text = "（沒有便籤，按 ＋ 新增或拖曳到這裡）", AutoSize = false, Width = cardW, Height = U.S(48),
-                    ForeColor = Color.Gray, TextAlign = ContentAlignment.MiddleCenter, Font = U.SmallFont
+                    ForeColor = Theme.Current.Hint, TextAlign = ContentAlignment.MiddleCenter, Font = U.SmallFont
                 };
                 WireDrop(hint);
                 List.Controls.Add(hint);
@@ -1410,13 +1667,36 @@ namespace Mello
         {
             var g = e.Graphics;
             g.SmoothingMode = SmoothingMode.AntiAlias;
+            var th = Theme.Current;
             var c = U.ParseColor(Cat.Color, Color.Gray);
-            var r = new Rectangle(0, 0, header.Width - 1, header.Height - 1);
-            using (var p = U.RoundRect(r, U.S(5))) using (var b = new SolidBrush(c)) g.FillPath(b, p);
-            var fg = U.TextOn(c);
+            var r = new Rectangle(0, 0, header.Width - 1, header.Height - 2);
+            Color fg;
+            int textX = U.S(10);
+            using (var p = U.RoundRect(r, U.S(th.HeaderRadius)))
+            {
+                if (th.Dark)
+                {
+                    using (var b = new SolidBrush(U.Blend(th.Column, Color.White, 0.06))) g.FillPath(b, p);
+                    int d = U.S(10);
+                    using (var b = new SolidBrush(c)) g.FillEllipse(b, U.S(10), (header.Height - d) / 2, d, d);
+                    using (var pen = new Pen(U.Blend(c, th.Column, 0.4), U.S(2))) g.DrawLine(pen, U.S(8), r.Bottom, r.Right - U.S(8), r.Bottom);
+                    fg = th.BarText; textX = U.S(26);
+                }
+                else if (th.Glossy)
+                {
+                    Theme.FillGloss(g, p, r, c);
+                    using (var pen = new Pen(U.Blend(c, Color.FromArgb(91, 63, 217), 0.45), 1.5f)) g.DrawPath(pen, p);
+                    fg = U.TextOn(c);
+                }
+                else
+                {
+                    using (var b = new SolidBrush(c)) g.FillPath(b, p);
+                    fg = U.TextOn(c);
+                }
+            }
             int open = notes.Count(n => !n.Done);
             string txt = Cat.Name + "  " + open + (notes.Count != open ? "/" + notes.Count : "");
-            TextRenderer.DrawText(g, txt, U.HeaderFont, new Rectangle(U.S(10), 0, header.Width - U.S(48), header.Height), fg,
+            TextRenderer.DrawText(g, txt, U.HeaderFont, new Rectangle(textX, 0, header.Width - textX - U.S(38), header.Height), fg,
                 TextFormatFlags.VerticalCenter | TextFormatFlags.EndEllipsis | TextFormatFlags.NoPrefix);
         }
 
@@ -1457,8 +1737,8 @@ namespace Mello
 
         void SetHot(bool hot)
         {
-            var c = hot ? Color.FromArgb(214, 228, 248) : normalBack;
-            if (BackColor != c) { BackColor = c; List.BackColor = c; }
+            var c = hot ? Theme.Current.ColumnHot : normalBack;
+            if (BackColor != c) { BackColor = c; List.BackColor = c; header.BackColor = c; header.Invalidate(); }
         }
 
         void OnDrop(object sender, DragEventArgs e)
@@ -1561,17 +1841,29 @@ namespace Mello
             g.SmoothingMode = SmoothingMode.AntiAlias;
             var n = Note;
             var l = CalcLayout(n, Width);
-            var bg = U.ParseColor(n.Color, U.ParseColor(U.DefaultNoteColor, Color.LightYellow));
-            if (n.Done) bg = U.Blend(bg, Color.FromArgb(228, 228, 228), 0.65);
+            var th = Theme.Current;
+            var baseC = U.ParseColor(n.Color, U.ParseColor(th.Palette[0], Color.LightYellow));
+            var bg = th.CardBack(baseC, n.Done);
+            int rad = U.S(th.CardRadius);
 
             // 陰影
-            using (var sp = U.RoundRect(new Rectangle(1, 2, Width - 2, Height - 3), U.S(6)))
-            using (var sb = new SolidBrush(Color.FromArgb(40, 0, 0, 0))) g.FillPath(sb, sp);
-            using (var path = U.RoundRect(new Rectangle(0, 0, Width - 2, Height - 3), U.S(6)))
+            using (var sp = U.RoundRect(new Rectangle(1, 2, Width - 2, Height - 3), rad))
+            using (var sb = new SolidBrush(Color.FromArgb(th.Dark ? 110 : (th.Glossy ? 55 : 40), th.Glossy ? 90 : 0, th.Glossy ? 40 : 0, th.Glossy ? 160 : 0))) g.FillPath(sb, sp);
+            var cardR = new Rectangle(0, 0, Width - 2, Height - 3);
+            using (var path = U.RoundRect(cardR, rad))
             {
-                using (var b = new SolidBrush(bg)) g.FillPath(b, path);
-                var border = hover ? U.Blend(bg, Color.FromArgb(30, 80, 160), 0.6) : U.Blend(bg, Color.Black, 0.12);
-                using (var p = new Pen(border, hover ? 2f : 1f)) g.DrawPath(p, path);
+                if (th.Glossy) Theme.FillGloss(g, path, cardR, bg);
+                else using (var b = new SolidBrush(bg)) g.FillPath(b, path);
+                if (th.Dark && !n.Done)
+                {
+                    var st = g.Save(); g.SetClip(path);
+                    using (var b = new SolidBrush(baseC)) g.FillRectangle(b, 0, 0, Width, U.S(3));
+                    g.Restore(st);
+                }
+                Color border;
+                if (hover) border = th.Dark ? U.Blend(baseC, Color.White, 0.3) : (th.Glossy ? Color.FromArgb(122, 79, 217) : U.Blend(bg, Color.FromArgb(30, 80, 160), 0.6));
+                else border = th.Dark ? U.Blend(bg, Color.White, 0.10) : (th.Glossy ? U.Blend(bg, Color.FromArgb(91, 63, 217), 0.35) : U.Blend(bg, Color.Black, 0.12));
+                using (var p = new Pen(border, hover ? 2f : (th.Glossy ? 1.5f : 1f))) g.DrawPath(p, path);
             }
             // 重要性色條
             {
@@ -1581,7 +1873,7 @@ namespace Mello
                 using (var b = new SolidBrush(pc)) g.FillPath(b, sp);
             }
 
-            var fg = n.Done ? Color.FromArgb(120, 120, 120) : U.TextOn(bg);
+            var fg = n.Done ? U.Blend(U.TextOn(bg), bg, 0.45) : U.TextOn(bg);
             if (l.TitleText.Length > 0)
                 TextRenderer.DrawText(g, l.TitleText, n.Done ? U.TitleDoneFont : U.TitleFont, l.Title, fg, WrapFlags | TextFormatFlags.EndEllipsis);
             if (l.BodyText.Length > 0)
@@ -1609,7 +1901,7 @@ namespace Mello
                 if (due != null)
                 {
                     if (dc.IsEmpty) dc = U.Blend(fg, bg, 0.3);
-                    if (U.TextOn(bg) == Color.White && !n.Done && !dc.IsEmpty && bold) dc = Color.FromArgb(255, 205, 210);
+                    else dc = Theme.Readable(dc, bg);
                     TextRenderer.DrawText(g, due, bold ? U.SmallBold : U.SmallFont,
                         new Rectangle(l.Footer.X, l.Footer.Y, Math.Max(10, right - l.Footer.X), l.Footer.Height), dc,
                         TextFormatFlags.VerticalCenter | TextFormatFlags.EndEllipsis | TextFormatFlags.NoPrefix);
@@ -1678,7 +1970,7 @@ namespace Mello
             m.Items.Add(due);
 
             var color = new ToolStripMenuItem("顏色");
-            foreach (var h in U.Palette)
+            foreach (var h in Theme.Current.Palette)
             {
                 string hex = h;
                 var bmp = new Bitmap(16, 16);
@@ -1751,7 +2043,7 @@ namespace Mello
         {
             DialogBase.Setup(this, isNew ? "新增便籤" : "編輯便籤");
             KeyPreview = true;
-            color = string.IsNullOrEmpty(n.Color) ? U.DefaultNoteColor : n.Color;
+            color = string.IsNullOrEmpty(n.Color) ? Theme.Current.Palette[0] : n.Color;
             int L = U.S(14), X = U.S(78), W = U.S(380), y = U.S(14);
             Func<int, int> S = U.S;
 
@@ -1796,7 +2088,7 @@ namespace Mello
 
             DialogBase.Lbl(this, "顏色", L, y + S(4));
             int sx = X;
-            foreach (var h in U.Palette)
+            foreach (var h in Theme.Current.Palette)
             {
                 string hex = h;
                 var b = new Button { Left = sx, Top = y, Width = S(26), Height = S(26), FlatStyle = FlatStyle.Flat, BackColor = U.ParseColor(hex, Color.White), Tag = hex, Cursor = Cursors.Hand };
@@ -1903,7 +2195,7 @@ namespace Mello
             list.DoubleClick += (s, e) => Do(c => board.RenameCategory(c));
             Controls.Add(list);
             int x = S(244), y = S(12);
-            AddBtn("新增…", x, ref y, () => { var name = U.InputBox("新增類別", "類別名稱：", ""); if (!string.IsNullOrEmpty(name)) { if (board.FindCat(name) != null) U.Info("已有同名類別。"); else { board.Store.Data.Categories.Add(new Category { Name = name, Color = U.Palette[board.Store.Data.Categories.Count % U.Palette.Length] }); board.Dirty(true); } } Reload(name); });
+            AddBtn("新增…", x, ref y, () => { var name = U.InputBox("新增類別", "類別名稱：", ""); if (!string.IsNullOrEmpty(name)) { if (board.FindCat(name) != null) U.Info("已有同名類別。"); else { board.Store.Data.Categories.Add(new Category { Name = name, Color = Theme.Current.Palette[board.Store.Data.Categories.Count % Theme.Current.Palette.Length] }); board.Dirty(true); } } Reload(name); });
             AddBtn("重新命名…", x, ref y, () => Do(c => board.RenameCategory(c)));
             AddBtn("變更顏色…", x, ref y, () => Do(c => board.RecolorCategory(c)));
             AddBtn("上移", x, ref y, () => Do(c => board.ShiftCategory(c, -1)));
@@ -1968,6 +2260,7 @@ namespace Mello
         TrackBar tOpacity;
         Label lOpacity;
         Button bBoard;
+        ComboBox cTheme;
         string boardColor;
         public bool AutoStartChoice;
 
@@ -1977,6 +2270,13 @@ namespace Mello
             DialogBase.Setup(this, "設定");
             Func<int, int> S = U.S;
             int L = S(14), X = S(150), y = S(14);
+
+            DialogBase.Lbl(this, "主題", L, y + S(3));
+            cTheme = new ComboBox { Left = X, Top = y, Width = S(180), DropDownStyle = ComboBoxStyle.DropDownList };
+            foreach (var t in Theme.All) cTheme.Items.Add(t.Name);
+            cTheme.SelectedIndex = Math.Max(0, Array.FindIndex(Theme.All, t => t.Key == s.Theme));
+            Controls.Add(cTheme);
+            y += S(36);
 
             var g1 = new GroupBox { Text = "雲端備份（Google 雲端硬碟）", Left = L, Top = y, Width = S(470), Height = S(168) };
             Controls.Add(g1);
@@ -2022,9 +2322,20 @@ namespace Mello
             nColW = new NumericUpDown { Left = X, Top = y, Width = S(70), Minimum = 170, Maximum = 500, Increment = 10, Value = Math.Max(170, Math.Min(500, s.ColumnWidth)) };
             Controls.Add(nColW);
             DialogBase.Lbl(this, "看板背景色", X + S(110), y + S(3));
-            bBoard = new Button { Left = X + S(190), Top = y - S(1), Width = S(60), Height = S(26), FlatStyle = FlatStyle.Flat, BackColor = U.ParseColor(boardColor, Color.SlateGray) };
-            bBoard.Click += (o, e) => { var c = U.PickColor(boardColor); if (c != null) { boardColor = c; bBoard.BackColor = U.ParseColor(c, Color.SlateGray); } };
-            Controls.Add(bBoard);
+            bBoard = new Button { Left = X + S(190), Top = y - S(1), Width = S(60), Height = S(26), FlatStyle = FlatStyle.Flat };
+            Action showBoard = () =>
+            {
+                var t = Theme.All[Math.Max(0, cTheme.SelectedIndex)];
+                bBoard.BackColor = string.IsNullOrEmpty(boardColor) ? t.Board : U.ParseColor(boardColor, t.Board);
+                bBoard.Text = string.IsNullOrEmpty(boardColor) ? "主題" : "";
+                bBoard.ForeColor = U.TextOn(bBoard.BackColor);
+            };
+            bBoard.Click += (o, e) => { var c = U.PickColor(U.Hex(bBoard.BackColor)); if (c != null) { boardColor = c; showBoard(); } };
+            var bReset = new Button { Text = "預設", Left = X + S(256), Top = y - S(1), Width = S(52), Height = S(26) };
+            bReset.Click += (o, e) => { boardColor = null; showBoard(); };
+            cTheme.SelectedIndexChanged += (o, e) => { boardColor = null; showBoard(); };
+            showBoard();
+            Controls.Add(bBoard); Controls.Add(bReset);
             y += S(36);
 
             chkDone = new CheckBox { Text = "顯示已完成的便籤", Left = X, Top = y, AutoSize = true, Checked = s.ShowDone };
@@ -2045,12 +2356,16 @@ namespace Mello
                 cfg.Opacity = tOpacity.Value;
                 cfg.ColumnWidth = (int)nColW.Value;
                 cfg.BoardColor = boardColor;
+                cfg.Theme = Theme.All[Math.Max(0, cTheme.SelectedIndex)].Key;
                 cfg.ShowDone = chkDone.Checked;
                 cfg.AskedBackup = true;
                 AutoStartChoice = chkStart.Checked;
             };
             Controls.Add(ok); Controls.Add(cancel);
             AcceptButton = ok; CancelButton = cancel;
+            var ver = new Label { Text = "Mello v" + AppInfo.Version, Left = L, Top = y + S(8), AutoSize = true, ForeColor = Color.Silver, Font = U.SmallFont };
+            new ToolTip().SetToolTip(ver, "Mello v" + AppInfo.Version + "\n資料位置：" + AppDomain.CurrentDomain.BaseDirectory);
+            Controls.Add(ver);
             ClientSize = new Size(S(498), y + S(44));
         }
     }
