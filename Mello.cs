@@ -1,0 +1,2149 @@
+﻿// Mello 桌面看板 —— 輕量本機 Trello 風格便籤
+// 目標：.NET Framework 4.x（Windows 內建），C# 5 語法，用內建 csc.exe 即可編譯。
+using System;
+using System.Collections.Generic;
+using System.Diagnostics;
+using System.Drawing;
+using System.Drawing.Drawing2D;
+using System.Globalization;
+using System.IO;
+using System.Linq;
+using System.Media;
+using System.Runtime.InteropServices;
+using System.Text;
+using System.Web.Script.Serialization;
+using System.Windows.Forms;
+using Microsoft.Win32;
+
+[assembly: System.Reflection.AssemblyTitle("Mello")]
+[assembly: System.Reflection.AssemblyVersion("1.0.0.0")]
+
+namespace Mello
+{
+    // ================================================================ 資料模型
+    public class Note
+    {
+        public string Id { get; set; }
+        public string Title { get; set; }
+        public string Body { get; set; }
+        public string Category { get; set; }
+        public string Due { get; set; }          // "yyyy-MM-dd HH:mm" 或 null
+        public int Priority { get; set; }         // 0 低 / 1 一般 / 2 重要 / 3 緊急
+        public string Color { get; set; }         // "#RRGGBB"
+        public bool Done { get; set; }
+        public int Order { get; set; }
+        public string Created { get; set; }
+        public string Updated { get; set; }
+        public bool RemindedPre { get; set; }
+        public bool RemindedDue { get; set; }
+        public string SnoozeUntil { get; set; }
+        public Note()
+        {
+            Id = Guid.NewGuid().ToString("N"); Title = ""; Body = ""; Priority = 1;
+            Color = U.DefaultNoteColor; Created = U.NowStr(); Updated = Created;
+        }
+        public Note Clone() { return (Note)MemberwiseClone(); }
+    }
+
+    public class Category
+    {
+        public string Name { get; set; }
+        public string Color { get; set; }
+    }
+
+    public class Settings
+    {
+        public string BackupDir { get; set; }
+        public bool AutoBackup { get; set; }
+        public int KeepDays { get; set; }
+        public int RemindBeforeMin { get; set; }
+        public string PinMode { get; set; }       // desktop / normal / top
+        public int Opacity { get; set; }
+        public int ColumnWidth { get; set; }
+        public bool ShowDone { get; set; }
+        public bool AskedBackup { get; set; }
+        public string BoardColor { get; set; }
+        public string Filter { get; set; }
+        public string Sort { get; set; }
+        public int X { get; set; }
+        public int Y { get; set; }
+        public int W { get; set; }
+        public int H { get; set; }
+        public Settings()
+        {
+            AutoBackup = true; KeepDays = 30; RemindBeforeMin = 60; PinMode = "desktop"; Opacity = 100;
+            ColumnWidth = 250; ShowDone = true; BoardColor = "#33414E"; Filter = "all"; Sort = "manual";
+            X = -1; Y = -1;
+        }
+    }
+
+    public class AppData
+    {
+        public int Version { get; set; }
+        public string SavedAt { get; set; }
+        public string SavedBy { get; set; }
+        public List<Category> Categories { get; set; }
+        public List<Note> Notes { get; set; }
+        public Settings Settings { get; set; }
+    }
+
+    // ================================================================ 工具
+    public static class U
+    {
+        public const string DefaultNoteColor = "#FFF59D";
+        public const string DueFmt = "yyyy-MM-dd HH:mm";
+        public static readonly string[] Palette = {
+            "#FFF59D", "#FFCC80", "#F8BBD0", "#E1BEE7", "#BBDEFB",
+            "#B2EBF2", "#C8E6C9", "#DCEDC8", "#EEEEEE", "#FFFFFF" };
+        public static readonly string[] PriorityNames = { "低", "一般", "重要", "緊急" };
+        public static float Scale = 1f;
+        public static Font UiFont, TitleFont, TitleDoneFont, BodyFont, SmallFont, SmallBold, HeaderFont;
+        public static Icon AppIcon;
+        public static CultureInfo Tw = new CultureInfo("zh-TW");
+
+        public static void Init()
+        {
+            try { using (var g = Graphics.FromHwnd(IntPtr.Zero)) Scale = g.DpiX / 96f; } catch { Scale = 1f; }
+            string fam = "Microsoft JhengHei UI";
+            using (var test = new Font(fam, 9f)) if (test.Name != fam) fam = "Microsoft JhengHei";
+            UiFont = new Font(fam, 9f);
+            TitleFont = new Font(fam, 10f, FontStyle.Bold);
+            TitleDoneFont = new Font(fam, 10f, FontStyle.Bold | FontStyle.Strikeout);
+            BodyFont = new Font(fam, 9f);
+            SmallFont = new Font(fam, 8f);
+            SmallBold = new Font(fam, 8f, FontStyle.Bold);
+            HeaderFont = new Font(fam, 10f, FontStyle.Bold);
+            AppIcon = MakeIcon();
+        }
+
+        public static int S(int v) { return (int)Math.Round(v * Scale); }
+        public static string NowStr() { return DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss", CultureInfo.InvariantCulture); }
+
+        public static DateTime? ParseDue(string s)
+        {
+            if (string.IsNullOrEmpty(s)) return null;
+            DateTime d;
+            if (DateTime.TryParseExact(s, DueFmt, CultureInfo.InvariantCulture, DateTimeStyles.None, out d)) return d;
+            return null;
+        }
+        public static string FmtDue(DateTime d) { return d.ToString(DueFmt, CultureInfo.InvariantCulture); }
+
+        public static Color ParseColor(string hex, Color fallback)
+        {
+            try { if (!string.IsNullOrEmpty(hex)) return ColorTranslator.FromHtml(hex); } catch { }
+            return fallback;
+        }
+        public static string Hex(Color c) { return string.Format("#{0:X2}{1:X2}{2:X2}", c.R, c.G, c.B); }
+        public static Color TextOn(Color bg)
+        {
+            double l = (0.299 * bg.R + 0.587 * bg.G + 0.114 * bg.B) / 255.0;
+            return l > 0.58 ? Color.FromArgb(33, 33, 33) : Color.White;
+        }
+        public static Color Blend(Color a, Color b, double t)
+        {
+            return Color.FromArgb((int)(a.R + (b.R - a.R) * t), (int)(a.G + (b.G - a.G) * t), (int)(a.B + (b.B - a.B) * t));
+        }
+        public static Color PriorityColor(int p)
+        {
+            switch (p)
+            {
+                case 0: return Color.FromArgb(158, 158, 158);
+                case 2: return Color.FromArgb(251, 140, 0);
+                case 3: return Color.FromArgb(229, 57, 53);
+                default: return Color.FromArgb(66, 133, 244);
+            }
+        }
+
+        public static GraphicsPath RoundRect(Rectangle r, int rad)
+        {
+            var p = new GraphicsPath();
+            int d = rad * 2;
+            if (d <= 0) { p.AddRectangle(r); return p; }
+            p.AddArc(r.X, r.Y, d, d, 180, 90);
+            p.AddArc(r.Right - d, r.Y, d, d, 270, 90);
+            p.AddArc(r.Right - d, r.Bottom - d, d, d, 0, 90);
+            p.AddArc(r.X, r.Bottom - d, d, d, 90, 90);
+            p.CloseFigure();
+            return p;
+        }
+
+        public static string DueText(Note n, out Color color, out bool bold)
+        {
+            color = Color.Empty; bold = false;
+            var d = ParseDue(n.Due);
+            if (d == null) return null;
+            DateTime due = d.Value, now = DateTime.Now;
+            string fmt = due.Year == now.Year ? "M/d (ddd) HH:mm" : "yyyy/M/d HH:mm";
+            string s = due.ToString(fmt, Tw);
+            if (n.Done) return "到期 " + s;
+            TimeSpan left = due - now;
+            if (left.TotalSeconds < 0)
+            {
+                color = Color.FromArgb(198, 40, 40); bold = true;
+                return "已逾期 " + Span(-left) + " · " + s;
+            }
+            if (left.TotalHours < 24) { color = Color.FromArgb(230, 81, 0); bold = true; return "剩 " + Span(left) + " · " + s; }
+            if (left.TotalDays < 3) color = Color.FromArgb(191, 120, 0);
+            return "到期 " + s;
+        }
+        public static string Span(TimeSpan t)
+        {
+            if (t.TotalMinutes < 60) return Math.Max(1, (int)t.TotalMinutes) + " 分";
+            if (t.TotalHours < 48) return (int)t.TotalHours + " 小時";
+            return (int)t.TotalDays + " 天";
+        }
+
+        static Icon MakeIcon()
+        {
+            try
+            {
+                using (var bmp = new Bitmap(32, 32))
+                using (var g = Graphics.FromImage(bmp))
+                {
+                    g.SmoothingMode = SmoothingMode.AntiAlias;
+                    g.Clear(Color.Transparent);
+                    using (var path = RoundRect(new Rectangle(3, 3, 26, 26), 4))
+                    using (var b = new SolidBrush(Color.FromArgb(255, 213, 79))) g.FillPath(b, path);
+                    using (var b = new SolidBrush(Color.FromArgb(66, 133, 244))) g.FillRectangle(b, 3, 3, 26, 6);
+                    using (var p = new Pen(Color.FromArgb(70, 50, 10), 3f))
+                    {
+                        p.LineJoin = LineJoin.Round; p.StartCap = LineCap.Round; p.EndCap = LineCap.Round;
+                        g.DrawLines(p, new[] { new Point(8, 25), new Point(10, 13), new Point(16, 21), new Point(22, 13), new Point(24, 25) });
+                    }
+                    IntPtr h = bmp.GetHicon();
+                    var ic = (Icon)Icon.FromHandle(h).Clone();
+                    NativeMethods.DestroyIcon(h);
+                    return ic;
+                }
+            }
+            catch { return SystemIcons.Application; }
+        }
+
+        public static DialogResult Msg(string text, MessageBoxButtons b, MessageBoxIcon i)
+        {
+            using (var owner = new Form())
+            {
+                owner.TopMost = true; owner.ShowInTaskbar = false; owner.StartPosition = FormStartPosition.Manual;
+                owner.Location = new Point(-3000, -3000); owner.Size = new Size(1, 1); owner.FormBorderStyle = FormBorderStyle.None;
+                owner.Show();
+                return MessageBox.Show(owner, text, "Mello", b, i);
+            }
+        }
+        public static void Info(string t) { Msg(t, MessageBoxButtons.OK, MessageBoxIcon.Information); }
+        public static bool Ask(string t) { return Msg(t, MessageBoxButtons.YesNo, MessageBoxIcon.Question) == DialogResult.Yes; }
+
+        public static string InputBox(string title, string prompt, string def)
+        {
+            using (var f = new Form())
+            {
+                DialogBase.Setup(f, title);
+                f.ClientSize = new Size(S(340), S(112));
+                var l = new Label { Text = prompt, Left = S(12), Top = S(12), AutoSize = true };
+                var t = new TextBox { Left = S(12), Top = S(36), Width = S(316), Text = def ?? "" };
+                var ok = new Button { Text = "確定", DialogResult = DialogResult.OK, Left = S(168), Top = S(74), Width = S(76), Height = S(28) };
+                var cancel = new Button { Text = "取消", DialogResult = DialogResult.Cancel, Left = S(252), Top = S(74), Width = S(76), Height = S(28) };
+                f.Controls.AddRange(new Control[] { l, t, ok, cancel });
+                f.AcceptButton = ok; f.CancelButton = cancel;
+                return f.ShowDialog() == DialogResult.OK ? t.Text.Trim() : null;
+            }
+        }
+
+        public static string PickColor(string current)
+        {
+            using (var cd = new ColorDialog())
+            {
+                cd.FullOpen = true; cd.Color = ParseColor(current, Color.White);
+                cd.CustomColors = Palette.Select(h => { var c = ParseColor(h, Color.White); return c.R | (c.G << 8) | (c.B << 16); }).ToArray();
+                using (var owner = new Form { TopMost = true, ShowInTaskbar = false, StartPosition = FormStartPosition.CenterScreen, Size = new Size(1, 1), FormBorderStyle = FormBorderStyle.None, Opacity = 0 })
+                {
+                    owner.Show();
+                    return cd.ShowDialog(owner) == DialogResult.OK ? Hex(cd.Color) : null;
+                }
+            }
+        }
+
+        public static string DetectGoogleDrive()
+        {
+            string[] names = { "My Drive", "我的雲端硬碟", "我的云端硬盘", "Meine Ablage", "Mon Drive", "Mi unidad" };
+            foreach (var d in DriveInfo.GetDrives())
+            {
+                try
+                {
+                    if (d.DriveType == DriveType.CDRom || !d.IsReady) continue;
+                    foreach (var n in names)
+                    {
+                        string p = Path.Combine(d.RootDirectory.FullName, n);
+                        if (Directory.Exists(p)) return p;
+                    }
+                }
+                catch { }
+            }
+            string up = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
+            string[] legacy = { @"Google Drive\My Drive", "Google Drive", "Google 雲端硬碟", "我的雲端硬碟" };
+            foreach (var n in legacy)
+            {
+                string p = Path.Combine(up, n);
+                if (Directory.Exists(p)) return p;
+            }
+            return null;
+        }
+    }
+
+    // ================================================================ 儲存 / 備份
+    public class Store
+    {
+        public AppData Data;
+        public string Dir, DataPath;
+        public string LastRemoteSavedAt;
+
+        public Store()
+        {
+            Dir = AppDomain.CurrentDomain.BaseDirectory;
+            DataPath = Path.Combine(Dir, "data.json");
+        }
+
+        static JavaScriptSerializer Ser() { var s = new JavaScriptSerializer(); s.MaxJsonLength = int.MaxValue; return s; }
+
+        public static AppData LoadFile(string path)
+        {
+            var d = Ser().Deserialize<AppData>(File.ReadAllText(path, Encoding.UTF8));
+            Normalize(d);
+            return d;
+        }
+
+        public static void Normalize(AppData d)
+        {
+            if (d.Categories == null) d.Categories = new List<Category>();
+            if (d.Notes == null) d.Notes = new List<Note>();
+            if (d.Settings == null) d.Settings = new Settings();
+            d.Categories.RemoveAll(c => c == null || string.IsNullOrWhiteSpace(c.Name));
+            d.Notes.RemoveAll(n => n == null);
+            if (d.Categories.Count == 0) d.Categories.Add(new Category { Name = "待辦", Color = "#90CAF9" });
+            foreach (var n in d.Notes)
+            {
+                if (string.IsNullOrEmpty(n.Id)) n.Id = Guid.NewGuid().ToString("N");
+                if (string.IsNullOrEmpty(n.Category)) n.Category = d.Categories[0].Name;
+                if (!d.Categories.Any(c => c.Name == n.Category))
+                    d.Categories.Add(new Category { Name = n.Category, Color = "#B0BEC5" });
+                if (n.Priority < 0 || n.Priority > 3) n.Priority = 1;
+            }
+            foreach (var c in d.Categories) if (string.IsNullOrEmpty(c.Color)) c.Color = "#B0BEC5";
+        }
+
+        static AppData Default()
+        {
+            var d = new AppData { Version = 1, Settings = new Settings() };
+            d.Categories = new List<Category> {
+                new Category { Name = "待辦", Color = "#90CAF9" },
+                new Category { Name = "進行中", Color = "#FFB74D" },
+                new Category { Name = "已完成", Color = "#81C784" } };
+            d.Notes = new List<Note> {
+                new Note { Title = "歡迎使用 Mello", Category = "待辦", Color = "#FFF59D",
+                    Body = "雙擊便籤編輯；拖曳可移到其他類別。\r\n右鍵有更多選項。\r\nCtrl+Alt+N 快速新增，Ctrl+Alt+B 叫出看板。" },
+                new Note { Title = "試試到期提醒", Category = "待辦", Color = "#BBDEFB", Priority = 2,
+                    Due = U.FmtDue(DateTime.Today.AddDays(1).AddHours(9)) } };
+            return d;
+        }
+
+        public void Load()
+        {
+            // 從舊名稱 DeskBoard 的資料夾接手資料（只在本資料夾還沒有 data.json 時）
+            if (!File.Exists(DataPath))
+            {
+                try
+                {
+                    string old = Path.Combine(Path.GetDirectoryName(Dir.TrimEnd('\\', '/')) ?? Dir, "DeskBoard", "data.json");
+                    if (File.Exists(old)) File.Copy(old, DataPath, false);
+                }
+                catch { }
+            }
+            if (File.Exists(DataPath))
+            {
+                try { Data = LoadFile(DataPath); return; }
+                catch (Exception ex)
+                {
+                    string bad = Path.Combine(Dir, "data.corrupt-" + DateTime.Now.ToString("yyyyMMdd-HHmmss") + ".json");
+                    try { File.Copy(DataPath, bad, true); } catch { }
+                    U.Info("讀取 data.json 失敗，已另存為：\n" + bad + "\n\n" + ex.Message + "\n\n可從雲端備份還原（備份 → 從備份載入）。");
+                }
+            }
+            Data = Default();
+        }
+
+        public void Save()
+        {
+            Data.Version = 1;
+            Data.SavedAt = U.NowStr();
+            Data.SavedBy = Environment.MachineName;
+            string json = Ser().Serialize(Data);
+            string tmp = DataPath + ".tmp";
+            File.WriteAllText(tmp, json, new UTF8Encoding(false));
+            if (File.Exists(DataPath))
+            {
+                try { File.Replace(tmp, DataPath, null); }
+                catch { File.Copy(tmp, DataPath, true); File.Delete(tmp); }
+            }
+            else File.Move(tmp, DataPath);
+        }
+
+        public string BackupRoot
+        {
+            get
+            {
+                var bd = Data.Settings.BackupDir;
+                return string.IsNullOrWhiteSpace(bd) ? null : Path.Combine(bd, "Mello");
+            }
+        }
+
+        /// 雲端備份資料夾從舊名稱 DeskBoard 改成 Mello
+        public void MigrateBackupFolder()
+        {
+            var bd = Data.Settings.BackupDir;
+            if (string.IsNullOrWhiteSpace(bd)) return;
+            string oldRoot = Path.Combine(bd, "DeskBoard"), newRoot = Path.Combine(bd, "Mello");
+            if (!Directory.Exists(oldRoot) || Directory.Exists(newRoot)) return;
+            try { Directory.Move(oldRoot, newRoot); }
+            catch
+            {
+                try { CopyDir(oldRoot, newRoot); } catch { }
+            }
+        }
+
+        static void CopyDir(string from, string to)
+        {
+            Directory.CreateDirectory(to);
+            foreach (var f in Directory.GetFiles(from)) File.Copy(f, Path.Combine(to, Path.GetFileName(f)), true);
+            foreach (var d in Directory.GetDirectories(from)) CopyDir(d, Path.Combine(to, Path.GetFileName(d)));
+        }
+
+        public AppData PeekRemote()
+        {
+            var root = BackupRoot;
+            if (root == null) return null;
+            var p = Path.Combine(root, "data.json");
+            if (!File.Exists(p)) return null;
+            try { return LoadFile(p); } catch { return null; }
+        }
+
+        /// 回傳衝突檔路徑（若有）
+        public string Backup()
+        {
+            var root = BackupRoot;
+            if (root == null) throw new InvalidOperationException("尚未設定備份資料夾");
+            if (!File.Exists(DataPath)) Save();
+            Directory.CreateDirectory(root);
+            string hist = Path.Combine(root, "history");
+            Directory.CreateDirectory(hist);
+            string remote = Path.Combine(root, "data.json");
+            string conflict = null;
+
+            var r = PeekRemote();
+            if (r != null && r.SavedAt != LastRemoteSavedAt && r.SavedBy != Environment.MachineName
+                && r.SavedAt != Data.SavedAt)
+            {
+                conflict = Path.Combine(hist, "conflict-" + DateTime.Now.ToString("yyyyMMdd-HHmmss") + "-" + Safe(r.SavedBy) + ".json");
+                File.Copy(remote, conflict, true);
+            }
+            File.Copy(DataPath, remote, true);
+            File.Copy(DataPath, Path.Combine(hist, "data-" + DateTime.Now.ToString("yyyyMMdd") + ".json"), true);
+            LastRemoteSavedAt = Data.SavedAt;
+
+            int keep = Math.Max(1, Data.Settings.KeepDays);
+            foreach (var f in Directory.GetFiles(hist, "data-*.json").OrderByDescending(f => f).Skip(keep))
+                try { File.Delete(f); } catch { }
+            return conflict;
+        }
+
+        static string Safe(string s)
+        {
+            if (string.IsNullOrEmpty(s)) return "unknown";
+            foreach (var c in Path.GetInvalidFileNameChars()) s = s.Replace(c, '_');
+            return s;
+        }
+
+        public void ReplaceWith(AppData incoming)
+        {
+            try { if (File.Exists(DataPath)) File.Copy(DataPath, Path.Combine(Dir, "data.before-load-" + DateTime.Now.ToString("yyyyMMdd-HHmmss") + ".json"), true); }
+            catch { }
+            incoming.Settings = Data.Settings;   // 設定（視窗位置、備份路徑）保留本機
+            Data = incoming;
+            LastRemoteSavedAt = incoming.SavedAt;
+            Save();
+        }
+    }
+
+    // ================================================================ Win32
+    static class NativeMethods
+    {
+        public const int WM_WINDOWPOSCHANGING = 0x0046, WM_HOTKEY = 0x0312;
+        public static readonly IntPtr HWND_BOTTOM = new IntPtr(1), HWND_TOP = IntPtr.Zero;
+        public const uint SWP_NOSIZE = 0x1, SWP_NOMOVE = 0x2, SWP_NOZORDER = 0x4, SWP_NOACTIVATE = 0x10;
+        public const uint MOD_ALT = 0x1, MOD_CONTROL = 0x2, MOD_NOREPEAT = 0x4000;
+
+        [StructLayout(LayoutKind.Sequential)]
+        public struct WINDOWPOS { public IntPtr hwnd, hwndInsertAfter; public int x, y, cx, cy; public uint flags; }
+
+        [DllImport("user32.dll")] public static extern bool SetProcessDPIAware();
+        [DllImport("user32.dll")] public static extern bool SetWindowPos(IntPtr h, IntPtr after, int x, int y, int cx, int cy, uint flags);
+        [DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern IntPtr FindWindow(string cls, string name);
+        [DllImport("user32.dll", EntryPoint = "SetWindowLong")] static extern int SetWindowLong32(IntPtr h, int idx, int val);
+        [DllImport("user32.dll", EntryPoint = "SetWindowLongPtr")] static extern IntPtr SetWindowLongPtr64(IntPtr h, int idx, IntPtr val);
+        [DllImport("user32.dll")] public static extern bool RegisterHotKey(IntPtr h, int id, uint mod, uint vk);
+        [DllImport("user32.dll")] public static extern bool UnregisterHotKey(IntPtr h, int id);
+        [DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern int RegisterWindowMessage(string s);
+        [DllImport("user32.dll")] public static extern bool PostMessage(IntPtr h, int msg, IntPtr w, IntPtr l);
+        [DllImport("user32.dll")] public static extern bool DestroyIcon(IntPtr h);
+        [DllImport("user32.dll")] public static extern IntPtr GetForegroundWindow();
+        [DllImport("user32.dll")] public static extern uint GetWindowThreadProcessId(IntPtr h, out uint pid);
+
+        /// 目前前景視窗是否屬於本程式（看板、對話框、選單、提醒）
+        public static bool OurAppActive()
+        {
+            try
+            {
+                IntPtr fg = GetForegroundWindow();
+                if (fg == IntPtr.Zero) return false;
+                uint pid; GetWindowThreadProcessId(fg, out pid);
+                return pid == (uint)Process.GetCurrentProcess().Id;
+            }
+            catch { return false; }
+        }
+
+        public static void SetOwner(IntPtr h, IntPtr owner)
+        {
+            try
+            {
+                if (IntPtr.Size == 8) SetWindowLongPtr64(h, -8, owner);
+                else SetWindowLong32(h, -8, owner.ToInt32());
+            }
+            catch { }
+        }
+        static int showMsg;
+        public static int WM_SHOWME
+        {
+            get { if (showMsg == 0) { try { showMsg = RegisterWindowMessage("MELLO_SHOW_ME_7F3A"); } catch { showMsg = 0x8000 + 77; } } return showMsg; }
+        }
+    }
+
+    // ================================================================ 進入點
+    static class Program
+    {
+        [STAThread]
+        static void Main()
+        {
+            bool created;
+            using (var mtx = new System.Threading.Mutex(true, "Mello_SingleInstance_7F3A", out created))
+            {
+                if (!created)
+                {
+                    try { NativeMethods.PostMessage(new IntPtr(0xffff), NativeMethods.WM_SHOWME, IntPtr.Zero, IntPtr.Zero); } catch { }
+                    return;
+                }
+                try { NativeMethods.SetProcessDPIAware(); } catch { }
+                Application.EnableVisualStyles();
+                Application.SetCompatibleTextRenderingDefault(false);
+                U.Init();
+                Application.Run(new BoardForm());
+                GC.KeepAlive(mtx);
+            }
+        }
+    }
+
+    // ================================================================ 主看板
+    public class BoardForm : Form
+    {
+        public Store Store;
+        FlowLayoutPanel host;
+        ToolStrip bar;
+        ToolStripComboBox filterBox, sortBox, pinBox;
+        ToolStripTextBox searchBox;
+        StatusStrip status;
+        ToolStripStatusLabel statusLabel, backupLabel;
+        NotifyIcon tray;
+        Timer saveTimer, remindTimer, backupTimer, searchTimer;
+        bool exiting, backupPending, peek, hintShown, loaded;
+        Timer sinkTimer;
+        ToolStripMenuItem autoStartItem;
+
+        static readonly string[] FilterKeys = { "all", "open", "today", "overdue", "week", "high" };
+        static readonly string[] FilterNames = { "全部", "未完成", "今天到期", "已逾期", "7 天內到期", "重要／緊急" };
+        static readonly string[] SortKeys = { "manual", "due", "priority", "created" };
+        static readonly string[] SortNames = { "手動排序", "依到期日", "依重要性", "依建立時間" };
+        static readonly string[] PinKeys = { "desktop", "normal", "top" };
+        static readonly string[] PinNames = { "釘在桌面", "一般視窗", "最上層" };
+
+        Settings Cfg { get { return Store.Data.Settings; } }
+
+        public BoardForm()
+        {
+            Store = new Store();
+            Store.Load();
+
+            Text = "Mello 桌面看板";
+            Font = U.UiFont;
+            Icon = U.AppIcon;
+            FormBorderStyle = FormBorderStyle.SizableToolWindow;
+            ShowInTaskbar = false;
+            StartPosition = FormStartPosition.Manual;
+            MinimumSize = new Size(U.S(320), U.S(220));
+            KeyPreview = true;
+            RestoreBounds_();
+
+            host = new FlowLayoutPanel
+            {
+                Dock = DockStyle.Fill, FlowDirection = FlowDirection.LeftToRight, WrapContents = false,
+                AutoScroll = true, Padding = new Padding(U.S(6)),
+            };
+            host.Resize += (s, e) => FitColumns();
+            BuildToolbar();
+            BuildStatus();
+            Controls.Add(host);
+            Controls.Add(status);
+            Controls.Add(bar);
+            ApplyLook();
+
+            BuildTray();
+
+            saveTimer = new Timer { Interval = 800 };
+            saveTimer.Tick += (s, e) => { saveTimer.Stop(); SaveNow(); };
+            backupTimer = new Timer { Interval = 90 * 1000 };
+            backupTimer.Tick += (s, e) => { if (backupPending && Cfg.AutoBackup && Store.BackupRoot != null) TryBackup(false); };
+            backupTimer.Start();
+            remindTimer = new Timer { Interval = 30 * 1000 };
+            remindTimer.Tick += (s, e) => { CheckReminders(); RefreshCardsIfMinuteChanged(); };
+            searchTimer = new Timer { Interval = 250 };
+            searchTimer.Tick += (s, e) => { searchTimer.Stop(); RenderBoard(); };
+
+            ResizeEnd += (s, e) => { SaveBounds(); Dirty(false); };
+            KeyDown += (s, e) =>
+            {
+                if (e.Control && e.KeyCode == Keys.N) { NewNote(null); e.Handled = true; }
+                else if (e.Control && e.KeyCode == Keys.F) { searchBox.Focus(); e.Handled = true; }
+            };
+        }
+
+        // ---------------------------------------------------------- 外觀與版面
+        void RestoreBounds_()
+        {
+            var wa = Screen.PrimaryScreen.WorkingArea;
+            int w = Cfg.W > 0 ? Cfg.W : U.S(840), h = Cfg.H > 0 ? Cfg.H : U.S(560);
+            var r = new Rectangle(Cfg.X, Cfg.Y, w, h);
+            bool visible = Cfg.X != -1 && Screen.AllScreens.Any(sc => sc.WorkingArea.IntersectsWith(new Rectangle(r.X, r.Y, Math.Min(r.Width, 200), 60)));
+            if (!visible) r = new Rectangle(wa.Right - w - U.S(24), wa.Top + U.S(24), w, h);
+            Bounds = r;
+        }
+
+        void SaveBounds()
+        {
+            if (WindowState != FormWindowState.Normal) return;
+            Cfg.X = Left; Cfg.Y = Top; Cfg.W = Width; Cfg.H = Height;
+        }
+
+        void ApplyLook()
+        {
+            host.BackColor = U.ParseColor(Cfg.BoardColor, Color.FromArgb(51, 65, 78));
+            double op = Math.Max(40, Math.Min(100, Cfg.Opacity)) / 100.0;
+            Opacity = op;
+        }
+
+        void BuildToolbar()
+        {
+            bar = new ToolStrip { GripStyle = ToolStripGripStyle.Hidden, Padding = new Padding(U.S(4), U.S(2), U.S(4), U.S(2)), Font = U.UiFont, ImageScalingSize = new Size(U.S(16), U.S(16)) };
+            var add = new ToolStripButton("＋ 新便籤") { Font = new Font(U.UiFont, FontStyle.Bold), ToolTipText = "新增便籤 (Ctrl+N / 全域 Ctrl+Alt+N)" };
+            add.Click += (s, e) => NewNote(null);
+            var cats = new ToolStripButton("類別") { ToolTipText = "管理類別（新增、改名、顏色、順序）" };
+            cats.Click += (s, e) => ManageCategories();
+
+            filterBox = new ToolStripComboBox { DropDownStyle = ComboBoxStyle.DropDownList, AutoSize = false, Width = U.S(104), ToolTipText = "篩選" };
+            filterBox.Items.AddRange(FilterNames);
+            filterBox.SelectedIndex = Math.Max(0, Array.IndexOf(FilterKeys, Cfg.Filter));
+            filterBox.SelectedIndexChanged += (s, e) => { Cfg.Filter = FilterKeys[filterBox.SelectedIndex]; Dirty(false); RenderBoard(); };
+
+            sortBox = new ToolStripComboBox { DropDownStyle = ComboBoxStyle.DropDownList, AutoSize = false, Width = U.S(96), ToolTipText = "排序" };
+            sortBox.Items.AddRange(SortNames);
+            sortBox.SelectedIndex = Math.Max(0, Array.IndexOf(SortKeys, Cfg.Sort));
+            sortBox.SelectedIndexChanged += (s, e) => { Cfg.Sort = SortKeys[sortBox.SelectedIndex]; Dirty(false); RenderBoard(); };
+
+            searchBox = new ToolStripTextBox { AutoSize = false, Width = U.S(120), ToolTipText = "搜尋標題／內容 (Ctrl+F)" };
+            searchBox.TextChanged += (s, e) => { searchTimer.Stop(); searchTimer.Start(); };
+
+            pinBox = new ToolStripComboBox { DropDownStyle = ComboBoxStyle.DropDownList, AutoSize = false, Width = U.S(92), Alignment = ToolStripItemAlignment.Right, ToolTipText = "視窗模式：釘在桌面＝待在所有視窗最底層，像桌面小工具" };
+            pinBox.Items.AddRange(PinNames);
+            pinBox.SelectedIndex = Math.Max(0, Array.IndexOf(PinKeys, Cfg.PinMode));
+            pinBox.SelectedIndexChanged += (s, e) => { Cfg.PinMode = PinKeys[pinBox.SelectedIndex]; ApplyPin(); Dirty(false); };
+
+            var settings = new ToolStripButton("設定") { Alignment = ToolStripItemAlignment.Right };
+            settings.Click += (s, e) => OpenSettings();
+
+            var backup = new ToolStripDropDownButton("備份") { Alignment = ToolStripItemAlignment.Right };
+            backup.DropDownItems.Add("立即備份到雲端資料夾", null, (s, e) => TryBackup(true));
+            backup.DropDownItems.Add("從備份載入…", null, (s, e) => LoadFromBackup());
+            backup.DropDownItems.Add("開啟備份資料夾", null, (s, e) => OpenFolder(Store.BackupRoot));
+            backup.DropDownItems.Add("開啟本機資料資料夾", null, (s, e) => OpenFolder(Store.Dir));
+
+            bar.Items.AddRange(new ToolStripItem[] {
+                add, cats, new ToolStripSeparator(),
+                new ToolStripLabel("篩選"), filterBox, new ToolStripLabel("排序"), sortBox,
+                new ToolStripLabel("搜尋"), searchBox,
+                settings, backup, pinBox });
+        }
+
+        void BuildStatus()
+        {
+            status = new StatusStrip { SizingGrip = true, Font = U.SmallFont };
+            statusLabel = new ToolStripStatusLabel { Spring = true, TextAlign = ContentAlignment.MiddleLeft };
+            backupLabel = new ToolStripStatusLabel { TextAlign = ContentAlignment.MiddleRight };
+            status.Items.Add(statusLabel);
+            status.Items.Add(backupLabel);
+        }
+
+        void BuildTray()
+        {
+            tray = new NotifyIcon { Icon = U.AppIcon, Text = "Mello 桌面看板", Visible = true };
+            var m = new ContextMenuStrip { Font = U.UiFont };
+            m.Items.Add("顯示看板 (Ctrl+Alt+B)", null, (s, e) => ShowBoard());
+            m.Items.Add("新增便籤 (Ctrl+Alt+N)", null, (s, e) => NewNote(null));
+            m.Items.Add(new ToolStripSeparator());
+            m.Items.Add("立即備份", null, (s, e) => TryBackup(true));
+            autoStartItem = new ToolStripMenuItem("開機自動啟動") { CheckOnClick = true, Checked = AutoStart };
+            autoStartItem.Click += (s, e) => { AutoStart = autoStartItem.Checked; };
+            m.Items.Add(autoStartItem);
+            m.Items.Add(new ToolStripSeparator());
+            m.Items.Add("結束", null, (s, e) => ExitApp());
+            tray.ContextMenuStrip = m;
+            tray.MouseClick += (s, e) => { if (e.Button == MouseButtons.Left) ToggleBoard(); };
+        }
+
+        // ---------------------------------------------------------- 視窗行為
+        protected override void OnHandleCreated(EventArgs e)
+        {
+            base.OnHandleCreated(e);
+            try
+            {
+                NativeMethods.RegisterHotKey(Handle, 1, NativeMethods.MOD_CONTROL | NativeMethods.MOD_ALT | NativeMethods.MOD_NOREPEAT, (uint)Keys.N);
+                NativeMethods.RegisterHotKey(Handle, 2, NativeMethods.MOD_CONTROL | NativeMethods.MOD_ALT | NativeMethods.MOD_NOREPEAT, (uint)Keys.B);
+            }
+            catch { }
+        }
+        protected override void OnHandleDestroyed(EventArgs e)
+        {
+            try { NativeMethods.UnregisterHotKey(Handle, 1); NativeMethods.UnregisterHotKey(Handle, 2); } catch { }
+            base.OnHandleDestroyed(e);
+        }
+
+        protected override void OnResize(EventArgs e)
+        {
+            base.OnResize(e);
+            if (loaded && WindowState == FormWindowState.Minimized && Visible)
+                BeginInvoke(new Action(() => { WindowState = FormWindowState.Normal; }));
+        }
+
+        protected override void OnShown(EventArgs e)
+        {
+            base.OnShown(e);
+            ApplyPin();
+            RenderBoard();
+            loaded = true;
+            BeginInvoke(new Action(StartupChecks));
+        }
+
+        void StartupChecks()
+        {
+            // 第一次：偵測 Google 雲端硬碟
+            if (!Cfg.AskedBackup && string.IsNullOrEmpty(Cfg.BackupDir))
+            {
+                Cfg.AskedBackup = true;
+                string gd = U.DetectGoogleDrive();
+                if (gd != null && U.Ask("偵測到 Google 雲端硬碟：\n" + gd + "\n\n要自動備份便籤到這裡嗎？（會建立 Mello 資料夾）\n之後可在「設定」更改。"))
+                {
+                    Cfg.BackupDir = gd; Cfg.AutoBackup = true;
+                    backupPending = true;
+                }
+                Dirty(false);
+            }
+            Store.MigrateBackupFolder();
+            MigrateAutoStart();
+            // 雲端較新 → 詢問是否載入（多台電腦同步）
+            var r = Store.PeekRemote();
+            if (r != null)
+            {
+                if (string.CompareOrdinal(r.SavedAt ?? "", Store.Data.SavedAt ?? "") > 0 && r.SavedBy != Environment.MachineName)
+                {
+                    if (U.Ask("雲端備份比本機新：\n  來自電腦：" + r.SavedBy + "\n  儲存時間：" + r.SavedAt +
+                              "\n  本機時間：" + (Store.Data.SavedAt ?? "（無）") + "\n\n要載入雲端版本嗎？\n（本機目前的資料會先另存一份）"))
+                    {
+                        Store.ReplaceWith(r);
+                        SyncToolbarFromCfg();
+                        RenderBoard();
+                    }
+                    else Store.LastRemoteSavedAt = "";
+                }
+                else Store.LastRemoteSavedAt = r.SavedAt;
+            }
+            UpdateBackupLabel(null);
+            CheckReminders();
+            remindTimer.Start();
+        }
+
+        void SyncToolbarFromCfg()
+        {
+            filterBox.SelectedIndex = Math.Max(0, Array.IndexOf(FilterKeys, Cfg.Filter));
+            sortBox.SelectedIndex = Math.Max(0, Array.IndexOf(SortKeys, Cfg.Sort));
+        }
+
+        void ApplyPin()
+        {
+            if (!IsHandleCreated) return;
+            string m = Cfg.PinMode;
+            TopMost = m == "top";
+            if (m == "desktop")
+            {
+                IntPtr progman = IntPtr.Zero;
+                try { progman = NativeMethods.FindWindow("Progman", null); } catch { }
+                NativeMethods.SetOwner(Handle, progman);   // 按 Win+D 時不會被隱藏
+                SendToBottom();
+            }
+            else NativeMethods.SetOwner(Handle, IntPtr.Zero);
+        }
+
+        void SendToBottom()
+        {
+            try { NativeMethods.SetWindowPos(Handle, NativeMethods.HWND_BOTTOM, 0, 0, 0, 0, NativeMethods.SWP_NOMOVE | NativeMethods.SWP_NOSIZE | NativeMethods.SWP_NOACTIVATE); } catch { }
+        }
+
+        protected override void WndProc(ref Message m)
+        {
+            if (m.Msg == NativeMethods.WM_WINDOWPOSCHANGING && loaded && !peek && Cfg.PinMode == "desktop" && !NativeMethods.OurAppActive())
+            {
+                try
+                {
+                    var wp = (NativeMethods.WINDOWPOS)Marshal.PtrToStructure(m.LParam, typeof(NativeMethods.WINDOWPOS));
+                    if ((wp.flags & NativeMethods.SWP_NOZORDER) == 0)
+                    {
+                        wp.hwndInsertAfter = NativeMethods.HWND_BOTTOM;
+                        Marshal.StructureToPtr(wp, m.LParam, false);
+                    }
+                }
+                catch { }
+            }
+            else if (m.Msg == NativeMethods.WM_HOTKEY)
+            {
+                int id = m.WParam.ToInt32();
+                if (id == 1) NewNote(null);
+                else if (id == 2) ToggleBoard();
+            }
+            else if (m.Msg == NativeMethods.WM_SHOWME && NativeMethods.WM_SHOWME != 0)
+            {
+                ShowBoard();
+            }
+            base.WndProc(ref m);
+        }
+
+        protected override void OnDeactivate(EventArgs e)
+        {
+            base.OnDeactivate(e);
+            // 延遲判斷：焦點只是移到自己的對話框／選單／拖曳時，不要沉到底層
+            if (sinkTimer == null)
+            {
+                sinkTimer = new Timer { Interval = 300 };
+                sinkTimer.Tick += (s, ev) =>
+                {
+                    sinkTimer.Stop();
+                    if (NativeMethods.OurAppActive()) return;
+                    peek = false;
+                    if (Cfg.PinMode == "desktop") SendToBottom();
+                };
+            }
+            sinkTimer.Stop(); sinkTimer.Start();
+        }
+
+        public void ShowBoard()
+        {
+            peek = true;
+            if (!Visible) Show();
+            if (WindowState == FormWindowState.Minimized) WindowState = FormWindowState.Normal;
+            try { NativeMethods.SetWindowPos(Handle, NativeMethods.HWND_TOP, 0, 0, 0, 0, NativeMethods.SWP_NOMOVE | NativeMethods.SWP_NOSIZE); } catch { }
+            Activate();
+        }
+
+        void ToggleBoard()
+        {
+            if (Visible && Form.ActiveForm == this) Hide();
+            else ShowBoard();
+        }
+
+        protected override void OnFormClosing(FormClosingEventArgs e)
+        {
+            if (!exiting && e.CloseReason == CloseReason.UserClosing)
+            {
+                e.Cancel = true;
+                Hide();
+                if (!hintShown)
+                {
+                    hintShown = true;
+                    tray.ShowBalloonTip(3000, "Mello 仍在執行", "看板已收到系統匣。點系統匣圖示或按 Ctrl+Alt+B 叫回。", ToolTipIcon.Info);
+                }
+                return;
+            }
+            SaveBounds();
+            try { SaveNow(); } catch { }
+            if (Cfg.AutoBackup && Store.BackupRoot != null) { try { Store.Backup(); } catch { } }
+            tray.Visible = false;
+            base.OnFormClosing(e);
+        }
+
+        void ExitApp()
+        {
+            exiting = true;
+            foreach (var r in ReminderForm.Open.ToList()) r.Close();
+            Close();
+        }
+
+        void MigrateAutoStart()
+        {
+            try
+            {
+                using (var k = Registry.CurrentUser.OpenSubKey(@"Software\Microsoft\Windows\CurrentVersion\Run", true))
+                {
+                    if (k == null || k.GetValue("DeskBoard") == null) return;
+                    k.DeleteValue("DeskBoard", false);
+                    k.SetValue("Mello", "\"" + Application.ExecutablePath + "\"");
+                }
+                if (autoStartItem != null) autoStartItem.Checked = true;
+            }
+            catch { }
+        }
+
+        bool AutoStart
+        {
+            get
+            {
+                try
+                {
+                    using (var k = Registry.CurrentUser.OpenSubKey(@"Software\Microsoft\Windows\CurrentVersion\Run"))
+                        return k != null && k.GetValue("Mello") != null;
+                }
+                catch { return false; }
+            }
+            set
+            {
+                try
+                {
+                    using (var k = Registry.CurrentUser.OpenSubKey(@"Software\Microsoft\Windows\CurrentVersion\Run", true))
+                    {
+                        if (value) k.SetValue("Mello", "\"" + Application.ExecutablePath + "\"");
+                        else k.DeleteValue("Mello", false);
+                    }
+                }
+                catch (Exception ex) { U.Info("無法設定開機啟動：" + ex.Message); }
+                if (autoStartItem != null) autoStartItem.Checked = AutoStart;
+            }
+        }
+
+        // ---------------------------------------------------------- 儲存 / 備份
+        public void Dirty(bool render)
+        {
+            saveTimer.Stop(); saveTimer.Start();
+            if (render) RenderBoard();
+        }
+
+        void SaveNow()
+        {
+            try { Store.Save(); backupPending = true; }
+            catch (Exception ex) { statusLabel.Text = "儲存失敗：" + ex.Message; }
+        }
+
+        void TryBackup(bool manual)
+        {
+            if (Store.BackupRoot == null)
+            {
+                if (manual && U.Ask("尚未設定備份資料夾。要現在開啟設定嗎？")) OpenSettings();
+                return;
+            }
+            try
+            {
+                saveTimer.Stop(); Store.Save();
+                string conflict = Store.Backup();
+                backupPending = false;
+                UpdateBackupLabel(null);
+                if (conflict != null)
+                    tray.ShowBalloonTip(6000, "偵測到其他電腦的變更", "雲端上另一台電腦的版本已另存為：\n" + Path.GetFileName(conflict) + "\n可用「備份 → 從備份載入」查看。", ToolTipIcon.Warning);
+                else if (manual)
+                    tray.ShowBalloonTip(2000, "備份完成", Store.BackupRoot, ToolTipIcon.Info);
+            }
+            catch (Exception ex)
+            {
+                UpdateBackupLabel("備份失敗");
+                if (manual) U.Info("備份失敗：\n" + ex.Message);
+            }
+        }
+
+        void UpdateBackupLabel(string err)
+        {
+            if (err != null) { backupLabel.Text = err; backupLabel.ForeColor = Color.Firebrick; return; }
+            backupLabel.ForeColor = SystemColors.ControlText;
+            if (Store.BackupRoot == null) backupLabel.Text = "未設定雲端備份";
+            else
+            {
+                var p = Path.Combine(Store.BackupRoot, "data.json");
+                backupLabel.Text = File.Exists(p) ? "上次備份 " + File.GetLastWriteTime(p).ToString("MM/dd HH:mm") : "備份：尚未執行";
+            }
+        }
+
+        void LoadFromBackup()
+        {
+            using (var ofd = new OpenFileDialog())
+            {
+                ofd.Filter = "Mello 資料 (*.json)|*.json";
+                ofd.Title = "選擇要載入的備份";
+                if (Store.BackupRoot != null && Directory.Exists(Store.BackupRoot)) ofd.InitialDirectory = Store.BackupRoot;
+                else ofd.InitialDirectory = Store.Dir;
+                using (var owner = new Form { TopMost = true, ShowInTaskbar = false, Size = new Size(1, 1), FormBorderStyle = FormBorderStyle.None, Opacity = 0 })
+                {
+                    owner.Show();
+                    if (ofd.ShowDialog(owner) != DialogResult.OK) return;
+                }
+                try
+                {
+                    var d = Store.LoadFile(ofd.FileName);
+                    if (!U.Ask("載入這個檔案？\n" + ofd.FileName + "\n\n便籤 " + d.Notes.Count + " 個，儲存於 " + (d.SavedAt ?? "?") + "（" + (d.SavedBy ?? "?") + "）\n本機目前資料會先另存一份。")) return;
+                    Store.ReplaceWith(d);
+                    RenderBoard();
+                    backupPending = true;
+                }
+                catch (Exception ex) { U.Info("載入失敗：" + ex.Message); }
+            }
+        }
+
+        static void OpenFolder(string p)
+        {
+            if (string.IsNullOrEmpty(p)) { U.Info("尚未設定備份資料夾。"); return; }
+            try { Directory.CreateDirectory(p); Process.Start("explorer.exe", "\"" + p + "\""); } catch (Exception ex) { U.Info(ex.Message); }
+        }
+
+        // ---------------------------------------------------------- 畫面
+        public IEnumerable<Note> VisibleNotes(string cat)
+        {
+            DateTime now = DateTime.Now, today = DateTime.Today;
+            string q = searchBox == null ? "" : searchBox.Text.Trim();
+            var list = Store.Data.Notes.Where(n => n.Category == cat);
+            if (!Cfg.ShowDone) list = list.Where(n => !n.Done);
+            switch (Cfg.Filter)
+            {
+                case "open": list = list.Where(n => !n.Done); break;
+                case "today": list = list.Where(n => { var d = U.ParseDue(n.Due); return d != null && d.Value.Date == today; }); break;
+                case "overdue": list = list.Where(n => { var d = U.ParseDue(n.Due); return !n.Done && d != null && d.Value < now; }); break;
+                case "week": list = list.Where(n => { var d = U.ParseDue(n.Due); return !n.Done && d != null && d.Value <= now.AddDays(7); }); break;
+                case "high": list = list.Where(n => n.Priority >= 2); break;
+            }
+            if (q.Length > 0)
+                list = list.Where(n => (n.Title ?? "").IndexOf(q, StringComparison.OrdinalIgnoreCase) >= 0
+                                    || (n.Body ?? "").IndexOf(q, StringComparison.OrdinalIgnoreCase) >= 0);
+            IOrderedEnumerable<Note> o;
+            switch (Cfg.Sort)
+            {
+                case "due":
+                    o = list.OrderBy(n => n.Done).ThenBy(n => U.ParseDue(n.Due) ?? DateTime.MaxValue).ThenByDescending(n => n.Priority); break;
+                case "priority":
+                    o = list.OrderBy(n => n.Done).ThenByDescending(n => n.Priority).ThenBy(n => U.ParseDue(n.Due) ?? DateTime.MaxValue); break;
+                case "created":
+                    o = list.OrderBy(n => n.Done).ThenByDescending(n => n.Created); break;
+                default:
+                    o = list.OrderBy(n => n.Order).ThenBy(n => n.Created); break;
+            }
+            return o;
+        }
+
+        int ColHeight()
+        {
+            return Math.Max(U.S(120), host.ClientSize.Height - host.Padding.Vertical - SystemInformation.HorizontalScrollBarHeight - U.S(12));
+        }
+
+        void FitColumns()
+        {
+            int h = ColHeight();
+            foreach (Control c in host.Controls) if (c is ColumnPanel) c.Height = h;
+        }
+
+        public void RenderBoard()
+        {
+            if (host == null) return;
+            var scroll = new Dictionary<string, int>();
+            foreach (Control c in host.Controls)
+            {
+                var col = c as ColumnPanel;
+                if (col != null) scroll[col.Cat.Name] = -col.List.AutoScrollPosition.Y;
+            }
+            int hx = -host.AutoScrollPosition.X;
+
+            host.SuspendLayout();
+            var old = host.Controls.Cast<Control>().ToList();
+            host.Controls.Clear();
+            foreach (var c in old) c.Dispose();
+
+            int h = ColHeight();
+            foreach (var cat in Store.Data.Categories)
+            {
+                var col = new ColumnPanel(this, cat, VisibleNotes(cat.Name).ToList(), U.S(Math.Max(170, Math.Min(500, Cfg.ColumnWidth))), h);
+                host.Controls.Add(col);
+            }
+            var addCat = new Button
+            {
+                Text = "＋ 新增類別", Width = U.S(130), Height = U.S(36), FlatStyle = FlatStyle.Flat,
+                ForeColor = Color.White, Margin = new Padding(U.S(6)), Cursor = Cursors.Hand
+            };
+            addCat.FlatAppearance.BorderColor = Color.FromArgb(140, 255, 255, 255);
+            addCat.BackColor = U.Blend(host.BackColor, Color.White, 0.18);
+            addCat.Click += (s, e) => AddCategory();
+            host.Controls.Add(addCat);
+            host.ResumeLayout(true);
+
+            foreach (Control c in host.Controls)
+            {
+                var col = c as ColumnPanel;
+                int y;
+                if (col != null && scroll.TryGetValue(col.Cat.Name, out y)) col.List.AutoScrollPosition = new Point(0, y);
+            }
+            host.AutoScrollPosition = new Point(hx, 0);
+            UpdateStatus();
+        }
+
+        int lastMinute = -1;
+        void RefreshCardsIfMinuteChanged()
+        {
+            int m = DateTime.Now.Minute / 5;
+            if (m == lastMinute) return;
+            lastMinute = m;
+            foreach (Control c in host.Controls)
+            {
+                var col = c as ColumnPanel;
+                if (col != null) foreach (Control card in col.List.Controls) card.Invalidate();
+            }
+            UpdateStatus();
+        }
+
+        void UpdateStatus()
+        {
+            DateTime now = DateTime.Now, today = DateTime.Today;
+            var open = Store.Data.Notes.Where(n => !n.Done).ToList();
+            int overdue = open.Count(n => { var d = U.ParseDue(n.Due); return d != null && d.Value < now; });
+            int dueToday = open.Count(n => { var d = U.ParseDue(n.Due); return d != null && d.Value.Date == today && d.Value >= now; });
+            statusLabel.Text = string.Format("共 {0} 個便籤 · 未完成 {1} · 今天到期 {2} · 已逾期 {3}", Store.Data.Notes.Count, open.Count, dueToday, overdue);
+            statusLabel.ForeColor = overdue > 0 ? Color.Firebrick : SystemColors.ControlText;
+            tray.Text = overdue > 0 ? ("Mello：" + overdue + " 個已逾期") : "Mello 桌面看板";
+        }
+
+        // ---------------------------------------------------------- 便籤操作
+        public Category FindCat(string name) { return Store.Data.Categories.FirstOrDefault(c => c.Name == name); }
+
+        void EnsureCategory(string name)
+        {
+            if (string.IsNullOrWhiteSpace(name) || FindCat(name) != null) return;
+            Store.Data.Categories.Add(new Category { Name = name, Color = U.Palette[Store.Data.Categories.Count % U.Palette.Length] });
+        }
+
+        public void NewNote(string cat)
+        {
+            var n = new Note { Category = cat ?? Store.Data.Categories[0].Name };
+            if (Store.Data.Notes.Count > 0) n.Order = Store.Data.Notes.Where(x => x.Category == n.Category).Select(x => x.Order).DefaultIfEmpty(0).Max() + 10;
+            using (var dlg = new NoteDialog(n, Store.Data.Categories, true))
+            {
+                if (dlg.ShowDialog() != DialogResult.OK) return;
+                dlg.ApplyTo(n);
+                EnsureCategory(n.Category);
+                Store.Data.Notes.Add(n);
+                Dirty(true);
+            }
+        }
+
+        public void EditNote(Note n)
+        {
+            var oldDue = n.Due;
+            using (var dlg = new NoteDialog(n, Store.Data.Categories, false))
+            {
+                var r = dlg.ShowDialog();
+                if (dlg.DeleteRequested) { DeleteNote(n, false); return; }
+                if (r != DialogResult.OK) return;
+                dlg.ApplyTo(n);
+                if (n.Due != oldDue) ResetReminder(n);
+                n.Updated = U.NowStr();
+                EnsureCategory(n.Category);
+                Dirty(true);
+            }
+        }
+
+        static void ResetReminder(Note n) { n.RemindedPre = false; n.RemindedDue = false; n.SnoozeUntil = null; }
+
+        public void DeleteNote(Note n, bool confirm)
+        {
+            if (confirm && !U.Ask("刪除便籤「" + (string.IsNullOrEmpty(n.Title) ? "（無標題）" : n.Title) + "」？")) return;
+            Store.Data.Notes.Remove(n);
+            Dirty(true);
+        }
+
+        public void ToggleDone(Note n)
+        {
+            n.Done = !n.Done; n.Updated = U.NowStr();
+            Dirty(true);
+        }
+
+        public void SetPriority(Note n, int p) { n.Priority = p; n.Updated = U.NowStr(); Dirty(true); }
+        public void SetColor(Note n, string c) { if (c == null) return; n.Color = c; n.Updated = U.NowStr(); Dirty(true); }
+        public void SetDue(Note n, DateTime? d)
+        {
+            n.Due = d == null ? null : U.FmtDue(d.Value);
+            ResetReminder(n); n.Updated = U.NowStr(); Dirty(true);
+        }
+
+        public void MoveNote(string id, string cat, string beforeId)
+        {
+            var n = Store.Data.Notes.FirstOrDefault(x => x.Id == id);
+            if (n == null) return;
+            var ordered = Store.Data.Notes.Where(x => x.Category == cat && x != n).OrderBy(x => x.Order).ThenBy(x => x.Created).ToList();
+            int idx = beforeId == null ? ordered.Count : ordered.FindIndex(x => x.Id == beforeId);
+            if (idx < 0) idx = ordered.Count;
+            ordered.Insert(idx, n);
+            for (int i = 0; i < ordered.Count; i++) ordered[i].Order = i * 10;
+            n.Category = cat;
+            n.Updated = U.NowStr();
+            Dirty(true);
+        }
+
+        public void MoveToCategory(Note n, string cat) { MoveNote(n.Id, cat, null); }
+
+        // ---------------------------------------------------------- 類別操作
+        void AddCategory()
+        {
+            var name = U.InputBox("新增類別", "類別名稱：", "");
+            if (string.IsNullOrEmpty(name)) return;
+            if (FindCat(name) != null) { U.Info("已有同名類別。"); return; }
+            EnsureCategory(name);
+            Dirty(true);
+        }
+
+        public void RenameCategory(Category c)
+        {
+            var name = U.InputBox("重新命名類別", "新名稱：", c.Name);
+            if (string.IsNullOrEmpty(name) || name == c.Name) return;
+            if (FindCat(name) != null) { U.Info("已有同名類別。"); return; }
+            foreach (var n in Store.Data.Notes.Where(x => x.Category == c.Name)) n.Category = name;
+            c.Name = name;
+            Dirty(true);
+        }
+
+        public void RecolorCategory(Category c)
+        {
+            var col = U.PickColor(c.Color);
+            if (col == null) return;
+            c.Color = col; Dirty(true);
+        }
+
+        public void DeleteCategory(Category c)
+        {
+            if (Store.Data.Categories.Count <= 1) { U.Info("至少要保留一個類別。"); return; }
+            var target = Store.Data.Categories.First(x => x != c);
+            int cnt = Store.Data.Notes.Count(x => x.Category == c.Name);
+            string msg = "刪除類別「" + c.Name + "」？" + (cnt > 0 ? "\n其中 " + cnt + " 個便籤會移到「" + target.Name + "」。" : "");
+            if (!U.Ask(msg)) return;
+            foreach (var n in Store.Data.Notes.Where(x => x.Category == c.Name)) n.Category = target.Name;
+            Store.Data.Categories.Remove(c);
+            Dirty(true);
+        }
+
+        public void ShiftCategory(Category c, int delta)
+        {
+            var l = Store.Data.Categories;
+            int i = l.IndexOf(c), j = i + delta;
+            if (i < 0 || j < 0 || j >= l.Count) return;
+            l.RemoveAt(i); l.Insert(j, c);
+            Dirty(true);
+        }
+
+        void ManageCategories()
+        {
+            using (var dlg = new CategoryDialog(this)) dlg.ShowDialog();
+            Dirty(true);
+        }
+
+        void OpenSettings()
+        {
+            using (var dlg = new SettingsDialog(Cfg, AutoStart))
+            {
+                if (dlg.ShowDialog() != DialogResult.OK) return;
+                if (dlg.AutoStartChoice != AutoStart) AutoStart = dlg.AutoStartChoice;
+                ApplyLook();
+                Dirty(true);
+                UpdateBackupLabel(null);
+                Store.MigrateBackupFolder();
+                if (Store.BackupRoot != null && Cfg.AutoBackup) { var r = Store.PeekRemote(); if (r == null) TryBackup(false); else if (Store.LastRemoteSavedAt == null) Store.LastRemoteSavedAt = ""; }
+            }
+        }
+
+        // ---------------------------------------------------------- 提醒
+        void CheckReminders()
+        {
+            DateTime now = DateTime.Now;
+            var fire = new List<Tuple<Note, string>>();
+            foreach (var n in Store.Data.Notes)
+            {
+                if (n.Done) continue;
+                var d = U.ParseDue(n.Due);
+                if (d == null) continue;
+                DateTime due = d.Value;
+                if (!string.IsNullOrEmpty(n.SnoozeUntil))
+                {
+                    var sz = U.ParseDue(n.SnoozeUntil);
+                    if (sz != null && now < sz.Value) continue;
+                    n.SnoozeUntil = null;
+                    fire.Add(Tuple.Create(n, due <= now ? "稍後提醒 · 已到期" : "稍後提醒 · 即將到期"));
+                    continue;
+                }
+                if (!n.RemindedDue && now >= due)
+                {
+                    n.RemindedDue = true; n.RemindedPre = true;
+                    fire.Add(Tuple.Create(n, (now - due).TotalMinutes > 5 ? "已逾期 " + U.Span(now - due) : "已到期！"));
+                }
+                else if (!n.RemindedPre && Cfg.RemindBeforeMin > 0 && now >= due.AddMinutes(-Cfg.RemindBeforeMin) && now < due)
+                {
+                    n.RemindedPre = true;
+                    fire.Add(Tuple.Create(n, "即將到期（剩 " + U.Span(due - now) + "）"));
+                }
+            }
+            if (fire.Count == 0) return;
+            Dirty(false);
+            try { SystemSounds.Exclamation.Play(); } catch { }
+            int room = Math.Max(0, 4 - ReminderForm.Open.Count);
+            if (fire.Count > room)
+            {
+                foreach (var f in fire.Take(Math.Max(0, room - 1))) new ReminderForm(this, f.Item1, f.Item2).Show();
+                int rest = fire.Count - Math.Max(0, room - 1);
+                tray.ShowBalloonTip(8000, "Mello 到期提醒", "還有 " + rest + " 個便籤到期或即將到期，打開看板查看。", ToolTipIcon.Warning);
+            }
+            else foreach (var f in fire) new ReminderForm(this, f.Item1, f.Item2).Show();
+            UpdateStatus();
+            RefreshCardsNow();
+        }
+
+        void RefreshCardsNow() { lastMinute = -1; RefreshCardsIfMinuteChanged(); }
+
+        public void Snooze(Note n, int minutes)
+        {
+            n.SnoozeUntil = U.FmtDue(DateTime.Now.AddMinutes(minutes));
+            Dirty(false);
+        }
+
+        public void OpenFromReminder(Note n)
+        {
+            ShowBoard();
+            if (Store.Data.Notes.Contains(n)) EditNote(n);
+        }
+    }
+
+    // ================================================================ 類別欄
+    public class ColumnPanel : Panel
+    {
+        public Category Cat;
+        public FlowLayoutPanel List;
+        BoardForm board;
+        Panel header;
+        List<Note> notes;
+        const string Prefix = "MelloNote:";
+        Color normalBack = Color.FromArgb(238, 240, 243);
+
+        public ColumnPanel(BoardForm b, Category cat, List<Note> notes, int width, int height)
+        {
+            board = b; Cat = cat; this.notes = notes;
+            Width = width; Height = height;
+            Margin = new Padding(U.S(5));
+            Padding = new Padding(U.S(4));
+            BackColor = normalBack;
+            DoubleBuffered = true;
+
+            header = new Panel { Dock = DockStyle.Top, Height = U.S(34), Cursor = Cursors.Hand };
+            typeof(Panel).GetProperty("DoubleBuffered", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance).SetValue(header, true, null);
+            header.Paint += PaintHeader;
+            header.MouseUp += (s, e) => { if (e.Button == MouseButtons.Right) HeaderMenu().Show(header, e.Location); };
+            header.DoubleClick += (s, e) => board.RenameCategory(Cat);
+
+            var add = new Label
+            {
+                Text = "＋", Dock = DockStyle.Right, Width = U.S(32), TextAlign = ContentAlignment.MiddleCenter,
+                Font = new Font(U.UiFont.FontFamily, 12f, FontStyle.Bold), Cursor = Cursors.Hand, BackColor = Color.Transparent,
+                ForeColor = U.TextOn(U.ParseColor(cat.Color, Color.Gray))
+            };
+            new ToolTip().SetToolTip(add, "在「" + cat.Name + "」新增便籤");
+            add.Click += (s, e) => board.NewNote(Cat.Name);
+            header.Controls.Add(add);
+
+            List = new FlowLayoutPanel
+            {
+                Dock = DockStyle.Fill, FlowDirection = FlowDirection.TopDown, WrapContents = false,
+                AutoScroll = true, Padding = new Padding(0, U.S(4), 0, U.S(4)), BackColor = normalBack
+            };
+            Controls.Add(List);
+            Controls.Add(header);
+
+            int cardW = width - Padding.Horizontal - SystemInformation.VerticalScrollBarWidth - U.S(6);
+            List.SuspendLayout();
+            foreach (var n in notes)
+            {
+                var card = new CardControl(board, n, cardW);
+                card.Margin = new Padding(U.S(2), U.S(3), 0, U.S(3));
+                WireDrop(card);
+                List.Controls.Add(card);
+            }
+            if (notes.Count == 0)
+            {
+                var hint = new Label
+                {
+                    Text = "（沒有便籤，按 ＋ 新增或拖曳到這裡）", AutoSize = false, Width = cardW, Height = U.S(48),
+                    ForeColor = Color.Gray, TextAlign = ContentAlignment.MiddleCenter, Font = U.SmallFont
+                };
+                WireDrop(hint);
+                List.Controls.Add(hint);
+            }
+            List.ResumeLayout();
+            WireDrop(List); WireDrop(this); WireDrop(header);
+        }
+
+        void PaintHeader(object sender, PaintEventArgs e)
+        {
+            var g = e.Graphics;
+            g.SmoothingMode = SmoothingMode.AntiAlias;
+            var c = U.ParseColor(Cat.Color, Color.Gray);
+            var r = new Rectangle(0, 0, header.Width - 1, header.Height - 1);
+            using (var p = U.RoundRect(r, U.S(5))) using (var b = new SolidBrush(c)) g.FillPath(b, p);
+            var fg = U.TextOn(c);
+            int open = notes.Count(n => !n.Done);
+            string txt = Cat.Name + "  " + open + (notes.Count != open ? "/" + notes.Count : "");
+            TextRenderer.DrawText(g, txt, U.HeaderFont, new Rectangle(U.S(10), 0, header.Width - U.S(48), header.Height), fg,
+                TextFormatFlags.VerticalCenter | TextFormatFlags.EndEllipsis | TextFormatFlags.NoPrefix);
+        }
+
+        ContextMenuStrip HeaderMenu()
+        {
+            var m = new ContextMenuStrip { Font = U.UiFont };
+            m.Items.Add("在此新增便籤", null, (s, e) => board.NewNote(Cat.Name));
+            m.Items.Add("重新命名…", null, (s, e) => board.RenameCategory(Cat));
+            m.Items.Add("變更顏色…", null, (s, e) => board.RecolorCategory(Cat));
+            m.Items.Add("往左移", null, (s, e) => board.ShiftCategory(Cat, -1));
+            m.Items.Add("往右移", null, (s, e) => board.ShiftCategory(Cat, 1));
+            m.Items.Add(new ToolStripSeparator());
+            m.Items.Add("刪除類別…", null, (s, e) => board.DeleteCategory(Cat));
+            return m;
+        }
+
+        void WireDrop(Control c)
+        {
+            c.AllowDrop = true;
+            c.DragEnter += OnDragOver;
+            c.DragOver += OnDragOver;
+            c.DragLeave += (s, e) => SetHot(false);
+            c.DragDrop += OnDrop;
+        }
+
+        static string DragId(DragEventArgs e)
+        {
+            if (!e.Data.GetDataPresent(DataFormats.UnicodeText)) return null;
+            var s = e.Data.GetData(DataFormats.UnicodeText) as string;
+            return s != null && s.StartsWith(Prefix) ? s.Substring(Prefix.Length) : null;
+        }
+
+        void OnDragOver(object sender, DragEventArgs e)
+        {
+            if (DragId(e) != null) { e.Effect = DragDropEffects.Move; SetHot(true); }
+            else e.Effect = DragDropEffects.None;
+        }
+
+        void SetHot(bool hot)
+        {
+            var c = hot ? Color.FromArgb(214, 228, 248) : normalBack;
+            if (BackColor != c) { BackColor = c; List.BackColor = c; }
+        }
+
+        void OnDrop(object sender, DragEventArgs e)
+        {
+            SetHot(false);
+            var id = DragId(e);
+            if (id == null) return;
+            var pt = List.PointToClient(new Point(e.X, e.Y));
+            string before = null;
+            foreach (Control c in List.Controls)
+            {
+                var card = c as CardControl;
+                if (card == null || card.Note.Id == id) continue;
+                if (pt.Y < card.Top + card.Height / 2) { before = card.Note.Id; break; }
+            }
+            var target = Cat.Name;
+            board.BeginInvoke(new Action(() => board.MoveNote(id, target, before)));
+        }
+
+        public static string MakeDragData(Note n) { return Prefix + n.Id; }
+    }
+
+    // ================================================================ 便籤卡片
+    public class CardControl : Control
+    {
+        public Note Note;
+        BoardForm board;
+        bool hover;
+        Point downPt;
+        bool down;
+        const TextFormatFlags WrapFlags = TextFormatFlags.WordBreak | TextFormatFlags.NoPrefix | TextFormatFlags.TextBoxControl;
+
+        public CardControl(BoardForm b, Note n, int width)
+        {
+            board = b; Note = n;
+            SetStyle(ControlStyles.AllPaintingInWmPaint | ControlStyles.OptimizedDoubleBuffer | ControlStyles.UserPaint | ControlStyles.ResizeRedraw | ControlStyles.SupportsTransparentBackColor, true);
+            SetStyle(ControlStyles.Selectable, false);
+            BackColor = Color.Transparent;
+            Width = width;
+            Height = Measure(n, width);
+            Cursor = Cursors.Hand;
+            var tip = new ToolTip { InitialDelay = 700 };
+            tip.SetToolTip(this, BuildTip(n));
+        }
+
+        static string BuildTip(Note n)
+        {
+            var sb = new StringBuilder();
+            sb.Append(string.IsNullOrEmpty(n.Title) ? "（無標題）" : n.Title);
+            sb.Append("\n重要性：").Append(U.PriorityNames[Math.Max(0, Math.Min(3, n.Priority))]);
+            var d = U.ParseDue(n.Due);
+            if (d != null) sb.Append("\n到期：").Append(d.Value.ToString("yyyy/M/d (ddd) HH:mm", U.Tw));
+            sb.Append("\n建立：").Append(n.Created);
+            sb.Append("\n\n雙擊編輯 · 拖曳移動 · 右鍵選單");
+            return sb.ToString();
+        }
+
+        struct Lay { public Rectangle Title, Body, Footer; public int Height; public string TitleText, BodyText; }
+
+        static Lay CalcLayout(Note n, int width)
+        {
+            var l = new Lay();
+            int pad = U.S(9), left = U.S(13);
+            int inner = Math.Max(U.S(40), width - left - pad);
+            l.TitleText = string.IsNullOrEmpty(n.Title) ? "" : n.Title;
+            l.BodyText = (n.Body ?? "").Trim();
+            if (l.TitleText.Length == 0 && l.BodyText.Length == 0) l.TitleText = "（空白便籤）";
+            int y = pad;
+            if (l.TitleText.Length > 0)
+            {
+                int th = TextRenderer.MeasureText(l.TitleText, U.TitleFont, new Size(inner, int.MaxValue), WrapFlags).Height;
+                th = Math.Min(th, U.TitleFont.Height * 3);
+                l.Title = new Rectangle(left, y, inner, th);
+                y += th;
+            }
+            if (l.BodyText.Length > 0)
+            {
+                if (l.TitleText.Length > 0) y += U.S(3);
+                int bh = TextRenderer.MeasureText(l.BodyText, U.BodyFont, new Size(inner, int.MaxValue), WrapFlags).Height;
+                bh = Math.Min(bh, U.BodyFont.Height * 5);
+                l.Body = new Rectangle(left, y, inner, bh);
+                y += bh;
+            }
+            bool footer = U.ParseDue(n.Due) != null || n.Priority >= 2 || n.Done || n.Priority == 0;
+            if (footer)
+            {
+                y += U.S(6);
+                l.Footer = new Rectangle(left, y, inner, U.SmallFont.Height + U.S(4));
+                y += l.Footer.Height;
+            }
+            l.Height = y + pad;
+            return l;
+        }
+
+        public static int Measure(Note n, int width) { return CalcLayout(n, width).Height; }
+
+        protected override void OnPaint(PaintEventArgs e)
+        {
+            var g = e.Graphics;
+            g.SmoothingMode = SmoothingMode.AntiAlias;
+            var n = Note;
+            var l = CalcLayout(n, Width);
+            var bg = U.ParseColor(n.Color, U.ParseColor(U.DefaultNoteColor, Color.LightYellow));
+            if (n.Done) bg = U.Blend(bg, Color.FromArgb(228, 228, 228), 0.65);
+
+            // 陰影
+            using (var sp = U.RoundRect(new Rectangle(1, 2, Width - 2, Height - 3), U.S(6)))
+            using (var sb = new SolidBrush(Color.FromArgb(40, 0, 0, 0))) g.FillPath(sb, sp);
+            using (var path = U.RoundRect(new Rectangle(0, 0, Width - 2, Height - 3), U.S(6)))
+            {
+                using (var b = new SolidBrush(bg)) g.FillPath(b, path);
+                var border = hover ? U.Blend(bg, Color.FromArgb(30, 80, 160), 0.6) : U.Blend(bg, Color.Black, 0.12);
+                using (var p = new Pen(border, hover ? 2f : 1f)) g.DrawPath(p, path);
+            }
+            // 重要性色條
+            {
+                var pc = U.PriorityColor(n.Priority);
+                if (n.Done) pc = Color.FromArgb(170, 170, 170);
+                using (var sp = U.RoundRect(new Rectangle(U.S(4), U.S(7), U.S(4), Height - U.S(17)), U.S(2)))
+                using (var b = new SolidBrush(pc)) g.FillPath(b, sp);
+            }
+
+            var fg = n.Done ? Color.FromArgb(120, 120, 120) : U.TextOn(bg);
+            if (l.TitleText.Length > 0)
+                TextRenderer.DrawText(g, l.TitleText, n.Done ? U.TitleDoneFont : U.TitleFont, l.Title, fg, WrapFlags | TextFormatFlags.EndEllipsis);
+            if (l.BodyText.Length > 0)
+                TextRenderer.DrawText(g, l.BodyText, U.BodyFont, l.Body, U.Blend(fg, bg, 0.18), WrapFlags | TextFormatFlags.EndEllipsis);
+
+            if (l.Footer.Height > 0)
+            {
+                int right = l.Footer.Right;
+                // 右側標籤
+                string tag = null; Color tagC = Color.Empty;
+                if (n.Done) { tag = "已完成"; tagC = Color.FromArgb(67, 160, 71); }
+                else if (n.Priority == 3) { tag = "緊急"; tagC = U.PriorityColor(3); }
+                else if (n.Priority == 2) { tag = "重要"; tagC = U.PriorityColor(2); }
+                else if (n.Priority == 0) { tag = "低"; tagC = U.PriorityColor(0); }
+                if (tag != null)
+                {
+                    var ts = TextRenderer.MeasureText(tag, U.SmallBold);
+                    var tr = new Rectangle(right - ts.Width - U.S(6), l.Footer.Y, ts.Width + U.S(6), l.Footer.Height);
+                    using (var tp = U.RoundRect(tr, U.S(4))) using (var tb = new SolidBrush(tagC)) g.FillPath(tb, tp);
+                    TextRenderer.DrawText(g, tag, U.SmallBold, tr, Color.White, TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPrefix);
+                    right = tr.X - U.S(4);
+                }
+                Color dc; bool bold;
+                string due = U.DueText(n, out dc, out bold);
+                if (due != null)
+                {
+                    if (dc.IsEmpty) dc = U.Blend(fg, bg, 0.3);
+                    if (U.TextOn(bg) == Color.White && !n.Done && !dc.IsEmpty && bold) dc = Color.FromArgb(255, 205, 210);
+                    TextRenderer.DrawText(g, due, bold ? U.SmallBold : U.SmallFont,
+                        new Rectangle(l.Footer.X, l.Footer.Y, Math.Max(10, right - l.Footer.X), l.Footer.Height), dc,
+                        TextFormatFlags.VerticalCenter | TextFormatFlags.EndEllipsis | TextFormatFlags.NoPrefix);
+                }
+            }
+        }
+
+        protected override void OnMouseEnter(EventArgs e) { hover = true; Invalidate(); base.OnMouseEnter(e); }
+        protected override void OnMouseLeave(EventArgs e) { hover = false; Invalidate(); base.OnMouseLeave(e); }
+
+        protected override void OnMouseDown(MouseEventArgs e)
+        {
+            base.OnMouseDown(e);
+            if (e.Button == MouseButtons.Left) { down = true; downPt = e.Location; }
+        }
+        protected override void OnMouseMove(MouseEventArgs e)
+        {
+            base.OnMouseMove(e);
+            if (!down || e.Button != MouseButtons.Left) return;
+            var ds = SystemInformation.DragSize;
+            if (Math.Abs(e.X - downPt.X) > ds.Width || Math.Abs(e.Y - downPt.Y) > ds.Height)
+            {
+                down = false;
+                DoDragDrop(ColumnPanel.MakeDragData(Note), DragDropEffects.Move);
+            }
+        }
+        protected override void OnMouseUp(MouseEventArgs e)
+        {
+            base.OnMouseUp(e);
+            down = false;
+            if (e.Button == MouseButtons.Right) BuildMenu().Show(this, e.Location);
+        }
+        protected override void OnDoubleClick(EventArgs e)
+        {
+            base.OnDoubleClick(e);
+            down = false;
+            var n = Note;
+            board.BeginInvoke(new Action(() => board.EditNote(n)));
+        }
+
+        ContextMenuStrip BuildMenu()
+        {
+            var n = Note;
+            var m = new ContextMenuStrip { Font = U.UiFont };
+            m.Items.Add("編輯…", null, (s, e) => board.EditNote(n));
+            m.Items.Add(n.Done ? "標記為未完成" : "標記為完成", null, (s, e) => board.ToggleDone(n));
+
+            var pri = new ToolStripMenuItem("重要性");
+            for (int i = 3; i >= 0; i--)
+            {
+                int p = i;
+                pri.DropDownItems.Add(new ToolStripMenuItem(U.PriorityNames[p], null, (s, e) => board.SetPriority(n, p)) { Checked = n.Priority == p });
+            }
+            m.Items.Add(pri);
+
+            var due = new ToolStripMenuItem("到期日");
+            due.DropDownItems.Add("今天 18:00", null, (s, e) => board.SetDue(n, DateTime.Today.AddHours(18)));
+            due.DropDownItems.Add("明天 09:00", null, (s, e) => board.SetDue(n, DateTime.Today.AddDays(1).AddHours(9)));
+            due.DropDownItems.Add("3 天後 09:00", null, (s, e) => board.SetDue(n, DateTime.Today.AddDays(3).AddHours(9)));
+            due.DropDownItems.Add("下週一 09:00", null, (s, e) =>
+            {
+                int add = ((int)DayOfWeek.Monday - (int)DateTime.Today.DayOfWeek + 7) % 7; if (add == 0) add = 7;
+                board.SetDue(n, DateTime.Today.AddDays(add).AddHours(9));
+            });
+            due.DropDownItems.Add("清除到期日", null, (s, e) => board.SetDue(n, null));
+            m.Items.Add(due);
+
+            var color = new ToolStripMenuItem("顏色");
+            foreach (var h in U.Palette)
+            {
+                string hex = h;
+                var bmp = new Bitmap(16, 16);
+                using (var g = Graphics.FromImage(bmp))
+                {
+                    g.Clear(U.ParseColor(hex, Color.White));
+                    g.DrawRectangle(Pens.Gray, 0, 0, 15, 15);
+                }
+                color.DropDownItems.Add(new ToolStripMenuItem(hex, bmp, (s, e) => board.SetColor(n, hex)) { Checked = string.Equals(n.Color, hex, StringComparison.OrdinalIgnoreCase) });
+            }
+            color.DropDownItems.Add("自訂…", null, (s, e) => board.SetColor(n, U.PickColor(n.Color)));
+            m.Items.Add(color);
+
+            var move = new ToolStripMenuItem("移到類別");
+            foreach (var c in board.Store.Data.Categories)
+            {
+                string name = c.Name;
+                move.DropDownItems.Add(new ToolStripMenuItem(name, null, (s, e) => board.MoveToCategory(n, name)) { Enabled = name != n.Category });
+            }
+            m.Items.Add(move);
+
+            m.Items.Add("複製一份", null, (s, e) =>
+            {
+                var cp = n.Clone(); cp.Id = Guid.NewGuid().ToString("N"); cp.Created = U.NowStr(); cp.Order = n.Order + 1;
+                cp.RemindedDue = false; cp.RemindedPre = false; cp.SnoozeUntil = null;
+                board.Store.Data.Notes.Add(cp); board.Dirty(true);
+            });
+            m.Items.Add(new ToolStripSeparator());
+            m.Items.Add("刪除", null, (s, e) => board.DeleteNote(n, true));
+            return m;
+        }
+    }
+
+    // ================================================================ 對話框共用
+    public static class DialogBase
+    {
+        public static void Setup(Form f, string title)
+        {
+            f.Text = title;
+            f.Font = U.UiFont;
+            f.Icon = U.AppIcon;
+            f.FormBorderStyle = FormBorderStyle.FixedDialog;
+            f.MaximizeBox = false; f.MinimizeBox = false;
+            f.StartPosition = FormStartPosition.CenterScreen;
+            f.TopMost = true;
+            f.ShowInTaskbar = false;
+            f.AutoScaleMode = AutoScaleMode.None;
+        }
+        public static Label Lbl(Control parent, string text, int x, int y)
+        {
+            var l = new Label { Text = text, Left = x, Top = y, AutoSize = true };
+            parent.Controls.Add(l);
+            return l;
+        }
+    }
+
+    // ================================================================ 編輯便籤
+    public class NoteDialog : Form
+    {
+        public bool DeleteRequested;
+        TextBox tTitle, tBody;
+        ComboBox cCat, cPri;
+        CheckBox chkDue, chkDone;
+        DateTimePicker dDue;
+        Panel preview;
+        string color;
+        List<Button> swatches = new List<Button>();
+
+        public NoteDialog(Note n, List<Category> cats, bool isNew)
+        {
+            DialogBase.Setup(this, isNew ? "新增便籤" : "編輯便籤");
+            KeyPreview = true;
+            color = string.IsNullOrEmpty(n.Color) ? U.DefaultNoteColor : n.Color;
+            int L = U.S(14), X = U.S(78), W = U.S(380), y = U.S(14);
+            Func<int, int> S = U.S;
+
+            DialogBase.Lbl(this, "標題", L, y + S(3));
+            tTitle = new TextBox { Left = X, Top = y, Width = W, Text = n.Title ?? "" };
+            Controls.Add(tTitle); y += S(32);
+
+            DialogBase.Lbl(this, "內容", L, y + S(3));
+            tBody = new TextBox
+            {
+                Left = X, Top = y, Width = W, Height = S(130), Multiline = true, AcceptsReturn = true, AcceptsTab = false,
+                ScrollBars = ScrollBars.Vertical, Text = (n.Body ?? "").Replace("\r\n", "\n").Replace("\n", "\r\n")
+            };
+            Controls.Add(tBody); y += S(138);
+
+            DialogBase.Lbl(this, "類別", L, y + S(3));
+            cCat = new ComboBox { Left = X, Top = y, Width = S(150), DropDownStyle = ComboBoxStyle.DropDown };
+            foreach (var c in cats) cCat.Items.Add(c.Name);
+            cCat.Text = n.Category ?? (cats.Count > 0 ? cats[0].Name : "");
+            Controls.Add(cCat);
+            DialogBase.Lbl(this, "重要性", X + S(170), y + S(3));
+            cPri = new ComboBox { Left = X + S(230), Top = y, Width = W - S(230), DropDownStyle = ComboBoxStyle.DropDownList };
+            cPri.Items.AddRange(new object[] { "低", "一般", "重要", "緊急" });
+            cPri.SelectedIndex = Math.Max(0, Math.Min(3, n.Priority));
+            Controls.Add(cPri); y += S(34);
+
+            DialogBase.Lbl(this, "到期日", L, y + S(4));
+            var due = U.ParseDue(n.Due);
+            chkDue = new CheckBox { Left = X, Top = y + S(3), Width = S(20), Checked = due != null };
+            dDue = new DateTimePicker
+            {
+                Left = X + S(22), Top = y, Width = S(150), Format = DateTimePickerFormat.Custom,
+                CustomFormat = "yyyy-MM-dd HH:mm", Value = due ?? DateTime.Today.AddDays(1).AddHours(9), Enabled = due != null
+            };
+            chkDue.CheckedChanged += (s, e) => dDue.Enabled = chkDue.Checked;
+            Controls.Add(chkDue); Controls.Add(dDue);
+            int bx = X + S(180);
+            AddQuick("今晚", bx, y, () => DateTime.Today.AddHours(18)); bx += S(66);
+            AddQuick("明天", bx, y, () => DateTime.Today.AddDays(1).AddHours(9)); bx += S(66);
+            AddQuick("下週", bx, y, () => DateTime.Today.AddDays(7).AddHours(9));
+            y += S(36);
+
+            DialogBase.Lbl(this, "顏色", L, y + S(4));
+            int sx = X;
+            foreach (var h in U.Palette)
+            {
+                string hex = h;
+                var b = new Button { Left = sx, Top = y, Width = S(26), Height = S(26), FlatStyle = FlatStyle.Flat, BackColor = U.ParseColor(hex, Color.White), Tag = hex, Cursor = Cursors.Hand };
+                b.Click += (s, e) => { color = hex; UpdateColor(); };
+                swatches.Add(b); Controls.Add(b);
+                sx += S(29);
+            }
+            var custom = new Button { Text = "自訂…", Left = sx + S(4), Top = y, Width = W - (sx - X) - S(4), Height = S(26) };
+            custom.Click += (s, e) => { var c = U.PickColor(color); if (c != null) { color = c; UpdateColor(); } };
+            Controls.Add(custom);
+            y += S(34);
+
+            DialogBase.Lbl(this, "預覽", L, y + S(6));
+            preview = new Panel { Left = X, Top = y, Width = W, Height = S(30), BorderStyle = BorderStyle.FixedSingle };
+            preview.Paint += (s, e) =>
+            {
+                var c = U.ParseColor(color, Color.LightYellow);
+                TextRenderer.DrawText(e.Graphics, string.IsNullOrEmpty(tTitle.Text) ? "便籤標題" : tTitle.Text, U.TitleFont,
+                    new Rectangle(S(8), 0, preview.Width - S(16), preview.Height), U.TextOn(c), TextFormatFlags.VerticalCenter | TextFormatFlags.EndEllipsis | TextFormatFlags.NoPrefix);
+            };
+            tTitle.TextChanged += (s, e) => preview.Invalidate();
+            Controls.Add(preview); y += S(40);
+
+            chkDone = new CheckBox { Text = "已完成", Left = X, Top = y, AutoSize = true, Checked = n.Done };
+            Controls.Add(chkDone);
+            var hint = new Label { Text = "Ctrl+Enter 儲存", Left = X + S(100), Top = y + S(3), AutoSize = true, ForeColor = Color.Gray, Font = U.SmallFont };
+            Controls.Add(hint);
+            y += S(36);
+
+            var save = new Button { Text = "儲存", Left = X + W - S(172), Top = y, Width = S(82), Height = S(30), DialogResult = DialogResult.OK };
+            var cancel = new Button { Text = "取消", Left = X + W - S(82), Top = y, Width = S(82), Height = S(30), DialogResult = DialogResult.Cancel };
+            save.Click += (s, e) =>
+            {
+                if (tTitle.Text.Trim().Length == 0 && tBody.Text.Trim().Length == 0)
+                { U.Info("請輸入標題或內容。"); DialogResult = DialogResult.None; }
+                else if (cCat.Text.Trim().Length == 0)
+                { U.Info("請選擇或輸入類別。"); DialogResult = DialogResult.None; }
+            };
+            Controls.Add(save); Controls.Add(cancel);
+            if (!isNew)
+            {
+                var del = new Button { Text = "刪除", Left = L, Top = y, Width = S(82), Height = S(30), ForeColor = Color.Firebrick };
+                del.Click += (s, e) =>
+                {
+                    if (U.Ask("確定刪除這個便籤？")) { DeleteRequested = true; DialogResult = DialogResult.Cancel; Close(); }
+                };
+                Controls.Add(del);
+            }
+            CancelButton = cancel;
+            ClientSize = new Size(X + W + L, y + S(44));
+            KeyDown += (s, e) =>
+            {
+                if (e.Control && e.KeyCode == Keys.Enter) { e.SuppressKeyPress = true; save.PerformClick(); }
+            };
+            UpdateColor();
+            Shown += (s, e) => { tTitle.Focus(); tTitle.SelectAll(); };
+        }
+
+        void AddQuick(string text, int x, int y, Func<DateTime> f)
+        {
+            var b = new Button { Text = text, Left = x, Top = y - U.S(1), Width = U.S(62), Height = U.S(26) };
+            b.Click += (s, e) => { chkDue.Checked = true; dDue.Value = f(); };
+            Controls.Add(b);
+        }
+
+        void UpdateColor()
+        {
+            foreach (var b in swatches)
+            {
+                bool sel = string.Equals((string)b.Tag, color, StringComparison.OrdinalIgnoreCase);
+                b.FlatAppearance.BorderSize = sel ? 3 : 1;
+                b.FlatAppearance.BorderColor = sel ? Color.FromArgb(30, 80, 160) : Color.Silver;
+            }
+            preview.BackColor = U.ParseColor(color, Color.LightYellow);
+            preview.Invalidate();
+        }
+
+        public void ApplyTo(Note n)
+        {
+            n.Title = tTitle.Text.Trim();
+            n.Body = tBody.Text.TrimEnd();
+            n.Category = cCat.Text.Trim();
+            n.Priority = cPri.SelectedIndex;
+            n.Due = chkDue.Checked ? U.FmtDue(dDue.Value) : null;
+            n.Color = color;
+            n.Done = chkDone.Checked;
+            n.Updated = U.NowStr();
+        }
+    }
+
+    // ================================================================ 類別管理
+    public class CategoryDialog : Form
+    {
+        BoardForm board;
+        ListBox list;
+
+        public CategoryDialog(BoardForm b)
+        {
+            board = b;
+            DialogBase.Setup(this, "管理類別");
+            Func<int, int> S = U.S;
+            list = new ListBox { Left = S(12), Top = S(12), Width = S(220), Height = S(260), DrawMode = DrawMode.OwnerDrawFixed, ItemHeight = S(28), IntegralHeight = false };
+            list.DrawItem += DrawItem;
+            list.DoubleClick += (s, e) => Do(c => board.RenameCategory(c));
+            Controls.Add(list);
+            int x = S(244), y = S(12);
+            AddBtn("新增…", x, ref y, () => { var name = U.InputBox("新增類別", "類別名稱：", ""); if (!string.IsNullOrEmpty(name)) { if (board.FindCat(name) != null) U.Info("已有同名類別。"); else { board.Store.Data.Categories.Add(new Category { Name = name, Color = U.Palette[board.Store.Data.Categories.Count % U.Palette.Length] }); board.Dirty(true); } } Reload(name); });
+            AddBtn("重新命名…", x, ref y, () => Do(c => board.RenameCategory(c)));
+            AddBtn("變更顏色…", x, ref y, () => Do(c => board.RecolorCategory(c)));
+            AddBtn("上移", x, ref y, () => Do(c => board.ShiftCategory(c, -1)));
+            AddBtn("下移", x, ref y, () => Do(c => board.ShiftCategory(c, 1)));
+            AddBtn("刪除…", x, ref y, () => Do(c => board.DeleteCategory(c)));
+            var close = new Button { Text = "關閉", Left = x, Top = S(244), Width = S(100), Height = S(28), DialogResult = DialogResult.OK };
+            Controls.Add(close);
+            CancelButton = close; AcceptButton = close;
+            ClientSize = new Size(S(356), S(284));
+            Reload(null);
+        }
+
+        void AddBtn(string t, int x, ref int y, Action a)
+        {
+            var b = new Button { Text = t, Left = x, Top = y, Width = U.S(100), Height = U.S(28) };
+            b.Click += (s, e) => a();
+            Controls.Add(b);
+            y += U.S(34);
+        }
+
+        void Do(Action<Category> a)
+        {
+            var c = list.SelectedItem as Category;
+            if (c == null) { U.Info("請先選擇一個類別。"); return; }
+            a(c);
+            Reload(board.Store.Data.Categories.Contains(c) ? c.Name : null);
+        }
+
+        void Reload(string select)
+        {
+            list.Items.Clear();
+            foreach (var c in board.Store.Data.Categories) list.Items.Add(c);
+            for (int i = 0; i < list.Items.Count; i++)
+                if (((Category)list.Items[i]).Name == select) list.SelectedIndex = i;
+            if (list.SelectedIndex < 0 && list.Items.Count > 0) list.SelectedIndex = 0;
+        }
+
+        void DrawItem(object sender, DrawItemEventArgs e)
+        {
+            e.DrawBackground();
+            if (e.Index < 0) return;
+            var c = (Category)list.Items[e.Index];
+            int sz = e.Bounds.Height - U.S(10);
+            var sw = new Rectangle(e.Bounds.X + U.S(6), e.Bounds.Y + U.S(5), sz, sz);
+            using (var b = new SolidBrush(U.ParseColor(c.Color, Color.Gray))) e.Graphics.FillRectangle(b, sw);
+            e.Graphics.DrawRectangle(Pens.Gray, sw);
+            int cnt = board.Store.Data.Notes.Count(n => n.Category == c.Name);
+            TextRenderer.DrawText(e.Graphics, c.Name + "  (" + cnt + ")", U.UiFont,
+                new Rectangle(sw.Right + U.S(8), e.Bounds.Y, e.Bounds.Width - sw.Right - U.S(8), e.Bounds.Height),
+                (e.State & DrawItemState.Selected) != 0 ? SystemColors.HighlightText : SystemColors.ControlText,
+                TextFormatFlags.VerticalCenter | TextFormatFlags.NoPrefix | TextFormatFlags.EndEllipsis);
+        }
+    }
+
+    // ================================================================ 設定
+    public class SettingsDialog : Form
+    {
+        Settings cfg;
+        TextBox tDir;
+        CheckBox chkAuto, chkDone, chkStart;
+        NumericUpDown nKeep, nRemind, nColW;
+        TrackBar tOpacity;
+        Label lOpacity;
+        Button bBoard;
+        string boardColor;
+        public bool AutoStartChoice;
+
+        public SettingsDialog(Settings s, bool autoStart)
+        {
+            cfg = s; boardColor = s.BoardColor;
+            DialogBase.Setup(this, "設定");
+            Func<int, int> S = U.S;
+            int L = S(14), X = S(150), y = S(14);
+
+            var g1 = new GroupBox { Text = "雲端備份（Google 雲端硬碟）", Left = L, Top = y, Width = S(470), Height = S(168) };
+            Controls.Add(g1);
+            DialogBase.Lbl(g1, "備份資料夾", S(12), S(30));
+            tDir = new TextBox { Left = S(90), Top = S(26), Width = S(366), Text = s.BackupDir ?? "" };
+            g1.Controls.Add(tDir);
+            var browse = new Button { Text = "瀏覽…", Left = S(90), Top = S(56), Width = S(80), Height = S(26) };
+            browse.Click += (o, e) =>
+            {
+                using (var fb = new FolderBrowserDialog { Description = "選擇備份位置（建議選 Google 雲端硬碟裡的資料夾）", SelectedPath = tDir.Text })
+                    if (fb.ShowDialog(this) == DialogResult.OK) tDir.Text = fb.SelectedPath;
+            };
+            var detect = new Button { Text = "自動偵測 Google 雲端硬碟", Left = S(176), Top = S(56), Width = S(190), Height = S(26) };
+            detect.Click += (o, e) =>
+            {
+                var gd = U.DetectGoogleDrive();
+                if (gd == null) U.Info("找不到 Google 雲端硬碟資料夾。\n請先安裝並登入「Google 雲端硬碟電腦版 (Google Drive for desktop)」，或手動選擇資料夾。");
+                else tDir.Text = gd;
+            };
+            g1.Controls.Add(browse); g1.Controls.Add(detect);
+            chkAuto = new CheckBox { Text = "自動備份（變更後約 1.5 分鐘內、關閉時）", Left = S(90), Top = S(90), AutoSize = true, Checked = s.AutoBackup };
+            g1.Controls.Add(chkAuto);
+            DialogBase.Lbl(g1, "保留每日快照", S(90), S(124));
+            nKeep = new NumericUpDown { Left = S(190), Top = S(120), Width = S(60), Minimum = 1, Maximum = 365, Value = Math.Max(1, Math.Min(365, s.KeepDays)) };
+            g1.Controls.Add(nKeep);
+            DialogBase.Lbl(g1, "天", S(256), S(124));
+            y += S(180);
+
+            DialogBase.Lbl(this, "到期前提醒", L, y + S(3));
+            nRemind = new NumericUpDown { Left = X, Top = y, Width = S(70), Minimum = 0, Maximum = 10080, Value = Math.Max(0, Math.Min(10080, s.RemindBeforeMin)) };
+            Controls.Add(nRemind);
+            DialogBase.Lbl(this, "分鐘（0＝只在到期時提醒）", X + S(76), y + S(3));
+            y += S(34);
+
+            DialogBase.Lbl(this, "看板透明度", L, y + S(6));
+            tOpacity = new TrackBar { Left = X - S(6), Top = y, Width = S(220), Minimum = 40, Maximum = 100, TickFrequency = 10, Value = Math.Max(40, Math.Min(100, s.Opacity)) };
+            lOpacity = new Label { Left = X + S(220), Top = y + S(6), AutoSize = true, Text = tOpacity.Value + "%" };
+            tOpacity.ValueChanged += (o, e) => lOpacity.Text = tOpacity.Value + "%";
+            Controls.Add(tOpacity); Controls.Add(lOpacity);
+            y += S(46);
+
+            DialogBase.Lbl(this, "欄寬", L, y + S(3));
+            nColW = new NumericUpDown { Left = X, Top = y, Width = S(70), Minimum = 170, Maximum = 500, Increment = 10, Value = Math.Max(170, Math.Min(500, s.ColumnWidth)) };
+            Controls.Add(nColW);
+            DialogBase.Lbl(this, "看板背景色", X + S(110), y + S(3));
+            bBoard = new Button { Left = X + S(190), Top = y - S(1), Width = S(60), Height = S(26), FlatStyle = FlatStyle.Flat, BackColor = U.ParseColor(boardColor, Color.SlateGray) };
+            bBoard.Click += (o, e) => { var c = U.PickColor(boardColor); if (c != null) { boardColor = c; bBoard.BackColor = U.ParseColor(c, Color.SlateGray); } };
+            Controls.Add(bBoard);
+            y += S(36);
+
+            chkDone = new CheckBox { Text = "顯示已完成的便籤", Left = X, Top = y, AutoSize = true, Checked = s.ShowDone };
+            Controls.Add(chkDone); y += S(28);
+            chkStart = new CheckBox { Text = "開機自動啟動", Left = X, Top = y, AutoSize = true, Checked = autoStart };
+            Controls.Add(chkStart); y += S(40);
+
+            var ok = new Button { Text = "確定", Left = S(318), Top = y, Width = S(80), Height = S(30), DialogResult = DialogResult.OK };
+            var cancel = new Button { Text = "取消", Left = S(404), Top = y, Width = S(80), Height = S(30), DialogResult = DialogResult.Cancel };
+            ok.Click += (o, e) =>
+            {
+                string dir = tDir.Text.Trim();
+                if (dir.Length > 0 && !Directory.Exists(dir)) { U.Info("備份資料夾不存在：\n" + dir); DialogResult = DialogResult.None; return; }
+                cfg.BackupDir = dir.Length > 0 ? dir : null;
+                cfg.AutoBackup = chkAuto.Checked;
+                cfg.KeepDays = (int)nKeep.Value;
+                cfg.RemindBeforeMin = (int)nRemind.Value;
+                cfg.Opacity = tOpacity.Value;
+                cfg.ColumnWidth = (int)nColW.Value;
+                cfg.BoardColor = boardColor;
+                cfg.ShowDone = chkDone.Checked;
+                cfg.AskedBackup = true;
+                AutoStartChoice = chkStart.Checked;
+            };
+            Controls.Add(ok); Controls.Add(cancel);
+            AcceptButton = ok; CancelButton = cancel;
+            ClientSize = new Size(S(498), y + S(44));
+        }
+    }
+
+    // ================================================================ 提醒視窗
+    public class ReminderForm : Form
+    {
+        public static List<ReminderForm> Open = new List<ReminderForm>();
+        BoardForm board;
+        Note note;
+        string headline;
+
+        public ReminderForm(BoardForm b, Note n, string head)
+        {
+            board = b; note = n; headline = head;
+            FormBorderStyle = FormBorderStyle.None;
+            ShowInTaskbar = false;
+            StartPosition = FormStartPosition.Manual;
+            Font = U.UiFont;
+            Size = new Size(U.S(340), U.S(132));
+            BackColor = U.ParseColor(n.Color, Color.LightYellow);
+            DoubleBuffered = true;
+            Func<int, int> S = U.S;
+
+            var fg = U.TextOn(BackColor);
+            var close = new Label { Text = "×", Left = Width - S(28), Top = S(4), Width = S(24), Height = S(22), TextAlign = ContentAlignment.MiddleCenter, Cursor = Cursors.Hand, ForeColor = fg };
+            close.Click += (s, e) => Close();
+            Controls.Add(close);
+
+            int bw = S(74), by = Height - S(38), bx = S(12);
+            AddBtn("開啟", bx, by, bw, () => { Close(); board.OpenFromReminder(note); }); bx += bw + S(6);
+            AddBtn("10 分後", bx, by, bw, () => { board.Snooze(note, 10); Close(); }); bx += bw + S(6);
+            AddBtn("1 小時後", bx, by, bw, () => { board.Snooze(note, 60); Close(); }); bx += bw + S(6);
+            AddBtn("完成", bx, by, Width - bx - S(12), () => { if (!note.Done) board.ToggleDone(note); Close(); });
+
+            Open.Add(this);
+            Restack();
+        }
+
+        void AddBtn(string t, int x, int y, int w, Action a)
+        {
+            var b = new Button { Text = t, Left = x, Top = y, Width = w, Height = U.S(28), FlatStyle = FlatStyle.Flat, BackColor = Color.FromArgb(250, 250, 250), Cursor = Cursors.Hand };
+            b.FlatAppearance.BorderColor = Color.Silver;
+            b.Click += (s, e) => a();
+            Controls.Add(b);
+        }
+
+        protected override bool ShowWithoutActivation { get { return true; } }
+        protected override CreateParams CreateParams
+        {
+            get
+            {
+                var cp = base.CreateParams;
+                cp.ExStyle |= 0x00000008 /*TOPMOST*/ | 0x00000080 /*TOOLWINDOW*/ | 0x08000000 /*NOACTIVATE*/;
+                return cp;
+            }
+        }
+
+        static void Restack()
+        {
+            var wa = Screen.PrimaryScreen.WorkingArea;
+            int y = wa.Bottom - U.S(12);
+            foreach (var f in Open)
+            {
+                y -= f.Height;
+                f.Location = new Point(wa.Right - f.Width - U.S(12), y);
+                y -= U.S(8);
+            }
+        }
+
+        protected override void OnFormClosed(FormClosedEventArgs e)
+        {
+            Open.Remove(this);
+            Restack();
+            base.OnFormClosed(e);
+        }
+
+        protected override void OnPaint(PaintEventArgs e)
+        {
+            base.OnPaint(e);
+            var g = e.Graphics;
+            var fg = U.TextOn(BackColor);
+            using (var p = new Pen(U.Blend(BackColor, Color.Black, 0.35), 1)) g.DrawRectangle(p, 0, 0, Width - 1, Height - 1);
+            using (var b = new SolidBrush(U.PriorityColor(note.Priority))) g.FillRectangle(b, 0, 0, U.S(5), Height);
+            bool overdue = headline.Contains("逾期") || headline.Contains("已到期");
+            var hc = overdue ? (fg == Color.White ? Color.FromArgb(255, 205, 210) : Color.FromArgb(198, 40, 40)) : (fg == Color.White ? Color.FromArgb(255, 224, 178) : Color.FromArgb(230, 81, 0));
+            TextRenderer.DrawText(g, headline, U.SmallBold, new Rectangle(U.S(14), U.S(8), Width - U.S(48), U.S(18)), hc, TextFormatFlags.NoPrefix | TextFormatFlags.EndEllipsis);
+            TextRenderer.DrawText(g, string.IsNullOrEmpty(note.Title) ? (note.Body ?? "") : note.Title, U.TitleFont,
+                new Rectangle(U.S(14), U.S(28), Width - U.S(28), U.S(42)), fg, TextFormatFlags.NoPrefix | TextFormatFlags.WordBreak | TextFormatFlags.EndEllipsis);
+            var d = U.ParseDue(note.Due);
+            if (d != null)
+                TextRenderer.DrawText(g, "到期：" + d.Value.ToString("yyyy/M/d (ddd) HH:mm", U.Tw) + "　類別：" + note.Category, U.SmallFont,
+                    new Rectangle(U.S(14), U.S(70), Width - U.S(28), U.S(18)), U.Blend(fg, BackColor, 0.25), TextFormatFlags.NoPrefix | TextFormatFlags.EndEllipsis);
+        }
+    }
+}

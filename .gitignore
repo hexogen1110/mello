@@ -1,0 +1,8 @@
+# 個人資料（便籤內容）
+data.json
+data.*.json
+*.tmp
+
+# 編譯產物
+*.exe
+*.pdb
