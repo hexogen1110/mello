@@ -16,9 +16,9 @@ using System.Windows.Forms;
 using Microsoft.Win32;
 
 [assembly: System.Reflection.AssemblyTitle("Mello")]
-[assembly: System.Reflection.AssemblyVersion("1.2.0.0")]
-[assembly: System.Reflection.AssemblyFileVersion("1.2.0.0")]
-[assembly: System.Reflection.AssemblyInformationalVersion("1.2.0")]
+[assembly: System.Reflection.AssemblyVersion("1.3.0.0")]
+[assembly: System.Reflection.AssemblyFileVersion("1.3.0.0")]
+[assembly: System.Reflection.AssemblyInformationalVersion("1.3.0")]
 
 namespace Mello
 {
@@ -94,7 +94,7 @@ namespace Mello
     // ================================================================ 工具
     public static class AppInfo
     {
-        public const string Version = "1.2.0";   // 語意化版號 (SemVer)：MAJOR.MINOR.PATCH
+        public const string Version = "1.3.0";   // 語意化版號 (SemVer)：MAJOR.MINOR.PATCH
     }
 
     public static class U
@@ -321,8 +321,14 @@ namespace Mello
         public Color Input, InputText;
         public Color CardDarkBase;                // 深色主題：便籤顏色混入的底色
         public Color AddCatBack, AddCatText;
-        public int CardRadius, HeaderRadius;
+        public int CardRadius, HeaderRadius, ColumnRadius;
         public string[] Palette;
+        public string HeaderStyle = "fill";      // fill / dot / gloss / lcd / ios
+        public Color Accent = Color.FromArgb(30, 80, 160);   // 光澤邊框、hover、強調
+        public Color HeaderPlus = Color.Empty;    // 欄標題 ＋ 的顏色（Empty＝自動）
+        public Color StatusBack = Color.Empty, StatusText = Color.Empty;
+        public int ShadowAlpha = 40;
+        public bool CardBorder = true, Bevel;
 
         public static readonly Theme[] All;
         static Theme current;
@@ -344,7 +350,19 @@ namespace Mello
                     CardRadius = 7, HeaderRadius = 6,
                     Palette = new[] { "#FFF59D", "#FFCC80", "#F8BBD0", "#E1BEE7", "#BBDEFB", "#B2EBF2", "#C8E6C9", "#DCEDC8", "#EEEEEE", "#FFFFFF" } },
                 new Theme {
-                    Key = "dark", Name = "暗色（午夜）", Dark = true,
+                    Key = "ios", Name = "iOS（淺色）", HeaderStyle = "ios",
+                    Board = C("#F2F2F7"), Board2 = Color.Empty,
+                    Column = C("#FFFFFF"), ColumnHot = C("#E8F1FF"), Hint = C("#8E8E93"),
+                    Bar = C("#F9F9FB"), Bar2 = C("#F4F4F7"), BarText = C("#007AFF"), BarBorder = C("#D1D1D6"),
+                    Menu = C("#FFFFFF"), MenuText = C("#1C1C1E"), MenuHover = C("#E5E5EA"), MenuBorder = C("#D1D1D6"),
+                    Input = C("#E9E9EE"), InputText = C("#1C1C1E"),
+                    AddCatBack = C("#FFFFFF"), AddCatText = C("#007AFF"),
+                    StatusBack = C("#F9F9FB"), StatusText = C("#8E8E93"),
+                    Accent = C("#007AFF"), HeaderPlus = C("#007AFF"),
+                    CardRadius = 12, HeaderRadius = 0, ColumnRadius = 12, ShadowAlpha = 22, CardBorder = false,
+                    Palette = new[] { "#FFE58F", "#FFCC80", "#FFB3B0", "#B8F0C2", "#B5EFE6", "#B3E5F2", "#B3D7FF", "#C9C9FF", "#E5E5EA", "#FFFFFF" } },
+                new Theme {
+                    Key = "dark", Name = "暗色（午夜）", Dark = true, HeaderStyle = "dot",
                     Board = C("#0E131D"), Board2 = C("#141B2B"),
                     Column = C("#1A2130"), ColumnHot = C("#22324D"), Hint = C("#6B778C"),
                     Bar = C("#171D29"), Bar2 = C("#131925"), BarText = C("#D3DBE8"), BarBorder = C("#262F40"),
@@ -352,18 +370,33 @@ namespace Mello
                     Input = C("#232B3B"), InputText = C("#E2E8F0"),
                     CardDarkBase = C("#1F2635"),
                     AddCatBack = C("#1A2130"), AddCatText = C("#9FB0C8"),
+                    Accent = C("#74C0FC"), ShadowAlpha = 110,
                     CardRadius = 7, HeaderRadius = 6,
                     Palette = new[] { "#FFE066", "#FFA94D", "#F783AC", "#B197FC", "#74C0FC", "#66D9E8", "#69DB7C", "#A9E34B", "#ADB5BD", "#F1F3F5" } },
                 new Theme {
-                    Key = "y2k", Name = "Y2K（千禧糖果）", Glossy = true,
-                    Board = C("#BFD3FF"), Board2 = C("#F2C4F4"),
-                    Column = C("#F7F3FF"), ColumnHot = C("#E8DDFF"), Hint = C("#9A86C9"),
-                    Bar = C("#FDFDFF"), Bar2 = C("#C9CEDD"), BarText = C("#3C2A73"), BarBorder = C("#A7AEC4"),
-                    Menu = C("#FBF8FF"), MenuText = C("#3C2A73"), MenuHover = C("#F2D9FF"), MenuBorder = C("#B9A6E8"),
-                    Input = Color.White, InputText = C("#3C2A73"),
-                    AddCatBack = C("#FFFFFF"), AddCatText = C("#7A4FD9"),
+                    Key = "winamp", Name = "Winamp（深色經典）", Dark = true, HeaderStyle = "lcd", Bevel = true,
+                    Board = C("#14141B"), Board2 = C("#1D1D27"),
+                    Column = C("#292935"), ColumnHot = C("#34344A"), Hint = C("#6E6E86"),
+                    Bar = C("#5B5B70"), Bar2 = C("#2E2E3A"), BarText = C("#E4E4EC"), BarBorder = C("#0C0C10"),
+                    Menu = C("#2A2A35"), MenuText = C("#DADAE2"), MenuHover = C("#3E3E56"), MenuBorder = C("#5A5A6C"),
+                    Input = C("#000000"), InputText = C("#00E400"),
+                    CardDarkBase = C("#23232D"),
+                    AddCatBack = C("#292935"), AddCatText = C("#00E400"),
+                    StatusBack = C("#000000"), StatusText = C("#00E400"),
+                    Accent = C("#00E400"), HeaderPlus = C("#00E400"), ShadowAlpha = 120,
+                    CardRadius = 2, HeaderRadius = 0,
+                    Palette = new[] { "#F0C000", "#FF9A1F", "#00E400", "#7CFFB2", "#4FC3F7", "#9DB4FF", "#FF6B5B", "#E8E8EE", "#A8A8B8", "#FFFFFF" } },
+                new Theme {
+                    Key = "y2k", Name = "Y2K（千禧銀）", Glossy = true, HeaderStyle = "gloss",
+                    Board = C("#EEF1F5"), Board2 = C("#A9B0BC"),
+                    Column = C("#F6F7F9"), ColumnHot = C("#E1E7EF"), Hint = C("#8A93A0"),
+                    Bar = C("#FFFFFF"), Bar2 = C("#BAC1CB"), BarText = C("#2A323D"), BarBorder = C("#8E97A4"),
+                    Menu = C("#F9FAFB"), MenuText = C("#2A323D"), MenuHover = C("#DCE2EA"), MenuBorder = C("#A3ACB8"),
+                    Input = Color.White, InputText = C("#2A323D"),
+                    AddCatBack = C("#FFFFFF"), AddCatText = C("#4A5566"),
+                    Accent = C("#5D6878"), ShadowAlpha = 60,
                     CardRadius = 12, HeaderRadius = 14,
-                    Palette = new[] { "#FFB3F0", "#FF8FD8", "#B5F2FF", "#8FD3FF", "#D9C2FF", "#C7FFB0", "#FFF3A3", "#FFD1A8", "#E3E6EE", "#FFFFFF" } },
+                    Palette = new[] { "#E4E8EE", "#C9D1DC", "#F7F8FA", "#BEE7FF", "#9FD8EE", "#C8F2E4", "#D9F3A6", "#FFF1A8", "#FFD9A8", "#AEB6C2" } },
             };
         }
 
@@ -454,6 +487,7 @@ namespace Mello
             var r = new Rectangle(Point.Empty, e.ToolStrip.Size);
             bool statusBar = e.ToolStrip is StatusStrip;
             Color a = statusBar ? t.Bar2 : t.Bar, b = statusBar ? t.Bar : t.Bar2;
+            if (statusBar && !t.StatusBack.IsEmpty) { a = t.StatusBack; b = t.StatusBack; }
             using (var lg = new LinearGradientBrush(new Rectangle(0, -1, Math.Max(1, r.Width), r.Height + 2), a, b, LinearGradientMode.Vertical))
                 e.Graphics.FillRectangle(lg, r);
             if (t.Glossy && !statusBar)
@@ -475,7 +509,8 @@ namespace Mello
         {
             bool menu = e.ToolStrip is ToolStripDropDown;
             var c = menu ? t.MenuText : t.BarText;
-            if (e.Item.ForeColor == Color.Firebrick) c = Theme.Readable(Color.Firebrick, menu ? t.Menu : t.Bar);
+            if (e.ToolStrip is StatusStrip && !t.StatusText.IsEmpty) c = t.StatusText;
+            if (e.Item.ForeColor == Color.Firebrick) c = Theme.Readable(Color.Firebrick, menu ? t.Menu : (e.ToolStrip is StatusStrip && !t.StatusBack.IsEmpty ? t.StatusBack : t.Bar));
             if (!e.Item.Enabled) c = U.Blend(c, menu ? t.Menu : t.Bar, 0.55);
             e.TextColor = c;
             base.OnRenderItemText(e);
@@ -1677,7 +1712,8 @@ namespace Mello
             {
                 Text = "＋", Dock = DockStyle.Right, Width = U.S(32), TextAlign = ContentAlignment.MiddleCenter,
                 Font = new Font(U.UiFont.FontFamily, 12f, FontStyle.Bold), Cursor = Cursors.Hand, BackColor = Color.Transparent,
-                ForeColor = Theme.Current.Dark ? Theme.Current.BarText : U.TextOn(U.ParseColor(cat.Color, Color.Gray))
+                ForeColor = !Theme.Current.HeaderPlus.IsEmpty ? Theme.Current.HeaderPlus
+                          : (Theme.Current.Dark || Theme.Current.HeaderStyle == "gloss") ? Theme.Current.BarText : U.TextOn(U.ParseColor(cat.Color, Color.Gray))
             };
             new ToolTip().SetToolTip(add, "在「" + cat.Name + "」新增便籤");
             add.Click += (s, e) => board.NewNote(Cat.Name);
@@ -1692,6 +1728,9 @@ namespace Mello
             Controls.Add(header);
             header.BackColor = normalBack;
             NativeMethods.DarkScrollbars(List, Theme.Current.Dark);
+            if (Theme.Current.ColumnRadius > 0)
+                using (var rp = U.RoundRect(new Rectangle(0, 0, width, height), U.S(Theme.Current.ColumnRadius))) Region = new Region(rp);
+            if (Theme.Current.Bevel) Padding = new Padding(U.S(5));
 
             int cardW = width - Padding.Horizontal - SystemInformation.VerticalScrollBarWidth - U.S(6);
             List.SuspendLayout();
@@ -1716,41 +1755,103 @@ namespace Mello
             WireDrop(List); WireDrop(this); WireDrop(header);
         }
 
+        protected override void OnPaint(PaintEventArgs e)
+        {
+            base.OnPaint(e);
+            if (!Theme.Current.Bevel) return;
+            // Winamp 風格立體邊框
+            var g = e.Graphics;
+            int w = Width - 1, h = Height - 1;
+            using (var hi = new Pen(Color.FromArgb(96, 96, 116))) { g.DrawLine(hi, 0, 0, w, 0); g.DrawLine(hi, 0, 0, 0, h); }
+            using (var lo = new Pen(Color.FromArgb(10, 10, 14))) { g.DrawLine(lo, 0, h, w, h); g.DrawLine(lo, w, 0, w, h); }
+            using (var mid = new Pen(Color.FromArgb(58, 58, 72))) { g.DrawLine(mid, 1, h - 1, w - 1, h - 1); g.DrawLine(mid, w - 1, 1, w - 1, h - 1); }
+        }
+
+        protected override void OnResize(EventArgs e)
+        {
+            base.OnResize(e);
+            if (Theme.Current.ColumnRadius > 0 && Width > 0 && Height > 0)
+                using (var rp = U.RoundRect(new Rectangle(0, 0, Width, Height), U.S(Theme.Current.ColumnRadius))) Region = new Region(rp);
+            if (Theme.Current.Bevel) Invalidate();
+        }
+
         void PaintHeader(object sender, PaintEventArgs e)
         {
             var g = e.Graphics;
             g.SmoothingMode = SmoothingMode.AntiAlias;
             var th = Theme.Current;
+            Func<string, Color> C = h => ColorTranslator.FromHtml(h);
             var c = U.ParseColor(Cat.Color, Color.Gray);
             var r = new Rectangle(0, 0, header.Width - 1, header.Height - 2);
             Color fg;
             int textX = U.S(10);
+            Color countC = Color.Empty;
             using (var p = U.RoundRect(r, U.S(th.HeaderRadius)))
             {
-                if (th.Dark)
+                switch (th.HeaderStyle)
                 {
-                    using (var b = new SolidBrush(U.Blend(th.Column, Color.White, 0.06))) g.FillPath(b, p);
-                    int d = U.S(10);
-                    using (var b = new SolidBrush(c)) g.FillEllipse(b, U.S(10), (header.Height - d) / 2, d, d);
-                    using (var pen = new Pen(U.Blend(c, th.Column, 0.4), U.S(2))) g.DrawLine(pen, U.S(8), r.Bottom, r.Right - U.S(8), r.Bottom);
-                    fg = th.BarText; textX = U.S(26);
-                }
-                else if (th.Glossy)
-                {
-                    Theme.FillGloss(g, p, r, c);
-                    using (var pen = new Pen(U.Blend(c, Color.FromArgb(91, 63, 217), 0.45), 1.5f)) g.DrawPath(pen, p);
-                    fg = U.TextOn(c);
-                }
-                else
-                {
-                    using (var b = new SolidBrush(c)) g.FillPath(b, p);
-                    fg = U.TextOn(c);
+                    case "dot":
+                    {
+                        using (var b = new SolidBrush(U.Blend(th.Column, Color.White, 0.06))) g.FillPath(b, p);
+                        int d = U.S(10);
+                        using (var b = new SolidBrush(c)) g.FillEllipse(b, U.S(10), (header.Height - d) / 2, d, d);
+                        using (var pen = new Pen(U.Blend(c, th.Column, 0.4), U.S(2))) g.DrawLine(pen, U.S(8), r.Bottom, r.Right - U.S(8), r.Bottom);
+                        fg = th.BarText; textX = U.S(26);
+                        break;
+                    }
+                    case "lcd":
+                    {
+                        // Winamp 風格：黑色 LCD 面板 + 內凹邊框 + 綠字
+                        var lcd = new Rectangle(0, U.S(2), header.Width - 1, header.Height - U.S(5));
+                        using (var b = new SolidBrush(Color.Black)) g.FillRectangle(b, lcd);
+                        using (var dark = new Pen(Color.FromArgb(14, 14, 18))) { g.DrawLine(dark, lcd.X, lcd.Y, lcd.Right, lcd.Y); g.DrawLine(dark, lcd.X, lcd.Y, lcd.X, lcd.Bottom); }
+                        using (var light = new Pen(Color.FromArgb(110, 110, 130))) { g.DrawLine(light, lcd.X, lcd.Bottom, lcd.Right, lcd.Bottom); g.DrawLine(light, lcd.Right, lcd.Y, lcd.Right, lcd.Bottom); }
+                        using (var b = new SolidBrush(c)) g.FillRectangle(b, U.S(7), lcd.Y + U.S(7), U.S(4), lcd.Height - U.S(14));
+                        fg = th.Accent; countC = Color.FromArgb(240, 192, 0); textX = U.S(18);
+                        break;
+                    }
+                    case "gloss":
+                    {
+                        // Y2K 銀色鉻面：一律銀色膠囊，類別色用圓點表示
+                        Theme.FillGloss(g, p, r, U.ParseColor("#C3C9D3", Color.Silver));
+                        using (var pen = new Pen(th.Accent, 1.5f)) g.DrawPath(pen, p);
+                        int d = U.S(11);
+                        var dot = new Rectangle(U.S(10), (header.Height - d) / 2, d, d);
+                        using (var dp = new GraphicsPath()) { dp.AddEllipse(dot); Theme.FillGloss(g, dp, dot, c); }
+                        using (var pen = new Pen(U.Blend(c, Color.Black, 0.35))) g.DrawEllipse(pen, dot);
+                        fg = th.BarText; textX = U.S(27);
+                        break;
+                    }
+                    case "ios":
+                    {
+                        // iOS：白底、粗體標題、彩色小圖示、細分隔線
+                        int d = U.S(16);
+                        var icon = new Rectangle(U.S(8), (header.Height - d) / 2, d, d);
+                        using (var ip = U.RoundRect(icon, U.S(4))) using (var b = new SolidBrush(c)) g.FillPath(b, ip);
+                        using (var pen = new Pen(C("#E5E5EA"))) g.DrawLine(pen, U.S(8), r.Bottom, r.Right - U.S(8), r.Bottom);
+                        fg = C("#1C1C1E"); countC = th.Hint; textX = U.S(30);
+                        break;
+                    }
+                    default:
+                        using (var b = new SolidBrush(c)) g.FillPath(b, p);
+                        fg = U.TextOn(c);
+                        break;
                 }
             }
             int open = notes.Count(n => !n.Done);
-            string txt = Cat.Name + "  " + open + (notes.Count != open ? "/" + notes.Count : "");
-            TextRenderer.DrawText(g, txt, U.HeaderFont, new Rectangle(textX, 0, header.Width - textX - U.S(38), header.Height), fg,
-                TextFormatFlags.VerticalCenter | TextFormatFlags.EndEllipsis | TextFormatFlags.NoPrefix);
+            string cnt = open + (notes.Count != open ? "/" + notes.Count : "");
+            var area = new Rectangle(textX, 0, header.Width - textX - U.S(38), header.Height);
+            const TextFormatFlags hf = TextFormatFlags.VerticalCenter | TextFormatFlags.EndEllipsis | TextFormatFlags.NoPrefix;
+            if (countC.IsEmpty)
+                TextRenderer.DrawText(g, Cat.Name + "  " + cnt, U.HeaderFont, area, fg, hf);
+            else
+            {
+                var cw = TextRenderer.MeasureText(cnt, U.HeaderFont).Width;
+                var nameR = new Rectangle(area.X, 0, Math.Max(10, area.Width - cw - U.S(4)), header.Height);
+                var nw = Math.Min(nameR.Width, TextRenderer.MeasureText(Cat.Name, U.HeaderFont).Width);
+                TextRenderer.DrawText(g, Cat.Name, U.HeaderFont, nameR, fg, hf);
+                TextRenderer.DrawText(g, cnt, U.HeaderFont, new Rectangle(area.X + nw + U.S(4), 0, cw + U.S(4), header.Height), countC, hf);
+            }
         }
 
         ContextMenuStrip HeaderMenu()
@@ -1900,8 +2001,9 @@ namespace Mello
             int rad = U.S(th.CardRadius);
 
             // 陰影
+            var shadowC = th.Glossy ? U.Blend(th.Accent, Color.Black, 0.3) : Color.Black;
             using (var sp = U.RoundRect(new Rectangle(1, 2, Width - 2, Height - 3), rad))
-            using (var sb = new SolidBrush(Color.FromArgb(th.Dark ? 110 : (th.Glossy ? 55 : 40), th.Glossy ? 90 : 0, th.Glossy ? 40 : 0, th.Glossy ? 160 : 0))) g.FillPath(sb, sp);
+            using (var sb = new SolidBrush(Color.FromArgb(th.ShadowAlpha, shadowC))) g.FillPath(sb, sp);
             var cardR = new Rectangle(0, 0, Width - 2, Height - 3);
             using (var path = U.RoundRect(cardR, rad))
             {
@@ -1914,9 +2016,10 @@ namespace Mello
                     g.Restore(st);
                 }
                 Color border;
-                if (hover) border = th.Dark ? U.Blend(baseC, Color.White, 0.3) : (th.Glossy ? Color.FromArgb(122, 79, 217) : U.Blend(bg, Color.FromArgb(30, 80, 160), 0.6));
-                else border = th.Dark ? U.Blend(bg, Color.White, 0.10) : (th.Glossy ? U.Blend(bg, Color.FromArgb(91, 63, 217), 0.35) : U.Blend(bg, Color.Black, 0.12));
-                using (var p = new Pen(border, hover ? 2f : (th.Glossy ? 1.5f : 1f))) g.DrawPath(p, path);
+                if (hover) border = th.Dark ? U.Blend(baseC, Color.White, 0.3) : (th.Glossy ? th.Accent : U.Blend(bg, th.Accent, 0.6));
+                else border = th.Dark ? U.Blend(bg, Color.White, 0.10) : (th.Glossy ? U.Blend(bg, th.Accent, 0.45) : U.Blend(bg, Color.Black, 0.12));
+                if (hover || th.CardBorder)
+                    using (var p = new Pen(border, hover ? 2f : (th.Glossy ? 1.5f : 1f))) g.DrawPath(p, path);
             }
             // 重要性色條
             {
