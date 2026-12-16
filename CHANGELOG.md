@@ -2,6 +2,18 @@
 
 Versions follow [Semantic Versioning](https://semver.org/).
 
+## v1.5.0 — 2026-12-16
+### Added
+- **WIP limits**: give any list a maximum number of open cards (Settings → Limit list, or right-click a list header → Set WIP limit…). The header shows `2/3`, plus `full` when the list is full. A full list refuses new cards: dragging onto it shows a "no entry" cursor and a red tint, and dropping, creating, editing, duplicating or un-doing a card into it shows a warning ("Multitasking is bad for your health"). Done cards do not count toward the limit.
+- **Checklists**: break a card into sub-items in the edit dialog (add with Enter, check, reorder, rename with a double-click, remove). Cards show a `2/5` counter and a progress bar.
+- **Done list** (Settings): cards moved into it get every checklist item checked automatically. Detected automatically on upgrade (a list named "Done" or "已完成").
+- **In-progress list** (Settings): cards moved into it are assigned to you and stamped with today's date, shown on the card as an avatar, your name and "Started 12/16". The name defaults to your Windows user name and can be changed in Settings. Right-click → Unassign removes it. Detected automatically on upgrade (a list named "Ongoing", "Doing", "In progress" or "進行中").
+- **Weekly archive**: every Friday after 15:00, cards in the done list are archived automatically. If Mello was not running then, it archives the next time it starts. You can turn this off in Settings. Nothing is archived at the moment you upgrade; the first run is this Friday.
+- **Archive window** (toolbar → Archive): see archived cards, restore them (WIP limits apply) or delete them permanently. Cards and whole lists can also be archived by hand from their right-click menus.
+
+### Changed
+- Data format version 4 (new fields for checklists, assignee, start date, archive and list rules). Older files are upgraded automatically.
+
 ## v1.4.0 — 2026-12-16
 ### Added
 - English UI, now the default. Traditional Chinese (繁體中文) can be chosen in **Settings → Language** and applies right away.

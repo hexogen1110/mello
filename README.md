@@ -18,6 +18,10 @@ The UI is in English by default. You can switch to Traditional Chinese (繁體�
 | Move / reorder | Drag and drop to another list or to another position in the same list. |
 | Quick actions | Right-click a note: done, priority, due-date shortcuts, color, move to list, duplicate, delete. |
 | Priority | Low / Normal / High / Urgent, shown as a colored bar and a tag. |
+| Checklists | Split a card into sub-items in the edit dialog. The card shows a `2/5` counter and a progress bar. |
+| WIP limits | Limit how many open cards a list can hold (Settings → Limit list, or right-click the list header). A full list refuses new cards and warns you: multitasking is bad for your health. |
+| List rules | **In-progress list**: cards moved in are assigned to you and stamped with today's date. **Done list**: cards moved in get every checklist item checked. Both are set in Settings. |
+| Archive | Every Friday after 15:00, cards in the done list are archived automatically (can be turned off). **Archive** on the toolbar shows archived cards, where you can restore or delete them. |
 | Due reminders | A reminder pops up before the due time (60 minutes by default) and again when it is due. Snooze it, or mark the note as done. Reminders missed while Mello was closed appear the next time it starts. |
 | Filter / sort / search | Filter by all, open, due today, overdue, due in 7 days or high priority. Sort manually, by due date, by priority or by creation time. |
 | Window modes | **On desktop** keeps the board below all other windows, even after Win+D. **Normal** is a regular window. **On top** keeps it above other windows. |
