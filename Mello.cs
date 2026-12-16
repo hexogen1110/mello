@@ -16,9 +16,9 @@ using System.Windows.Forms;
 using Microsoft.Win32;
 
 [assembly: System.Reflection.AssemblyTitle("Mello")]
-[assembly: System.Reflection.AssemblyVersion("1.1.0.0")]
-[assembly: System.Reflection.AssemblyFileVersion("1.1.0.0")]
-[assembly: System.Reflection.AssemblyInformationalVersion("1.1.0")]
+[assembly: System.Reflection.AssemblyVersion("1.2.0.0")]
+[assembly: System.Reflection.AssemblyFileVersion("1.2.0.0")]
+[assembly: System.Reflection.AssemblyInformationalVersion("1.2.0")]
 
 namespace Mello
 {
@@ -64,6 +64,7 @@ namespace Mello
         public int ColumnWidth { get; set; }
         public bool ShowDone { get; set; }
         public bool AskedBackup { get; set; }
+        public bool TaskbarIcon { get; set; }   // 在工作列顯示圖示
         public string BoardColor { get; set; }   // null = 使用主題預設
         public string Theme { get; set; }
         public string Filter { get; set; }
@@ -75,7 +76,7 @@ namespace Mello
         public Settings()
         {
             AutoBackup = true; KeepDays = 30; RemindBeforeMin = 60; PinMode = "desktop"; Opacity = 100;
-            ColumnWidth = 250; ShowDone = true; BoardColor = null; Theme = "default"; Filter = "all"; Sort = "manual";
+            ColumnWidth = 250; ShowDone = true; TaskbarIcon = true; BoardColor = null; Theme = "default"; Filter = "all"; Sort = "manual";
             X = -1; Y = -1;
         }
     }
@@ -93,7 +94,7 @@ namespace Mello
     // ================================================================ 工具
     public static class AppInfo
     {
-        public const string Version = "1.1.0";   // 語意化版號 (SemVer)：MAJOR.MINOR.PATCH
+        public const string Version = "1.2.0";   // 語意化版號 (SemVer)：MAJOR.MINOR.PATCH
     }
 
     public static class U
@@ -106,7 +107,7 @@ namespace Mello
         public static readonly string[] PriorityNames = { "低", "一般", "重要", "緊急" };
         public static float Scale = 1f;
         public static Font UiFont, TitleFont, TitleDoneFont, BodyFont, SmallFont, SmallBold, HeaderFont;
-        public static Icon AppIcon;
+        public static Icon AppIcon, TrayIcon;
         public static CultureInfo Tw = new CultureInfo("zh-TW");
 
         public static void Init()
@@ -121,7 +122,8 @@ namespace Mello
             SmallFont = new Font(fam, 8f);
             SmallBold = new Font(fam, 8f, FontStyle.Bold);
             HeaderFont = new Font(fam, 10f, FontStyle.Bold);
-            AppIcon = MakeIcon();
+            AppIcon = LoadEmbeddedIcon() ?? MakeIcon();
+            try { TrayIcon = new Icon(AppIcon, SystemInformation.SmallIconSize); } catch { TrayIcon = AppIcon; }
         }
 
         public static int S(int v) { return (int)Math.Round(v * Scale); }
@@ -199,6 +201,16 @@ namespace Mello
             if (t.TotalMinutes < 60) return Math.Max(1, (int)t.TotalMinutes) + " 分";
             if (t.TotalHours < 48) return (int)t.TotalHours + " 小時";
             return (int)t.TotalDays + " 天";
+        }
+
+        static Icon LoadEmbeddedIcon()
+        {
+            try
+            {
+                using (var st = System.Reflection.Assembly.GetExecutingAssembly().GetManifestResourceStream("Mello.ico"))
+                    return st == null ? null : new Icon(st);
+            }
+            catch { return null; }
         }
 
         static Icon MakeIcon()
@@ -823,8 +835,9 @@ namespace Mello
             Text = "Mello 桌面看板";
             Font = U.UiFont;
             Icon = U.AppIcon;
-            FormBorderStyle = FormBorderStyle.SizableToolWindow;
-            ShowInTaskbar = false;
+            FormBorderStyle = FormBorderStyle.Sizable;
+            MinimizeBox = true; MaximizeBox = true;
+            ShowInTaskbar = Cfg.TaskbarIcon;
             StartPosition = FormStartPosition.Manual;
             MinimumSize = new Size(U.S(320), U.S(220));
             KeyPreview = true;
@@ -953,7 +966,7 @@ namespace Mello
 
         void BuildTray()
         {
-            tray = new NotifyIcon { Icon = U.AppIcon, Text = "Mello 桌面看板", Visible = true };
+            tray = new NotifyIcon { Icon = U.TrayIcon, Text = "Mello 桌面看板", Visible = true };
             var m = new ContextMenuStrip { Font = U.UiFont };
             m.Items.Add("顯示看板 (Ctrl+Alt+B)", null, (s, e) => ShowBoard());
             m.Items.Add("新增便籤 (Ctrl+Alt+N)", null, (s, e) => NewNote(null));
@@ -969,10 +982,21 @@ namespace Mello
         }
 
         // ---------------------------------------------------------- 視窗行為
+        protected override CreateParams CreateParams
+        {
+            get
+            {
+                var cp = base.CreateParams;
+                if (Store != null && Cfg.TaskbarIcon) cp.ExStyle |= 0x00040000;   // WS_EX_APPWINDOW：釘在桌面時也顯示在工作列
+                return cp;
+            }
+        }
+
         protected override void OnHandleCreated(EventArgs e)
         {
             base.OnHandleCreated(e);
             NativeMethods.DarkTitleBar(Handle, Theme.Current.Dark);
+            if (loaded) BeginInvoke(new Action(ApplyPin));   // 視窗重建後（例如切換工作列圖示）重新套用釘選
             try
             {
                 NativeMethods.RegisterHotKey(Handle, 1, NativeMethods.MOD_CONTROL | NativeMethods.MOD_ALT | NativeMethods.MOD_NOREPEAT, (uint)Keys.N);
@@ -986,11 +1010,29 @@ namespace Mello
             base.OnHandleDestroyed(e);
         }
 
+        FormWindowState lastState = FormWindowState.Normal;
         protected override void OnResize(EventArgs e)
         {
             base.OnResize(e);
-            if (loaded && WindowState == FormWindowState.Minimized && Visible)
-                BeginInvoke(new Action(() => { WindowState = FormWindowState.Normal; }));
+            if (WindowState == lastState) return;
+            var prev = lastState;
+            lastState = WindowState;
+            // 從工作列還原時，先浮到最上層，離開後才沉回桌面
+            if (loaded && prev == FormWindowState.Minimized && WindowState != FormWindowState.Minimized)
+                BeginInvoke(new Action(BringUp));
+        }
+
+        void BringUp()
+        {
+            peek = true;
+            try { NativeMethods.SetWindowPos(Handle, NativeMethods.HWND_TOP, 0, 0, 0, 0, NativeMethods.SWP_NOMOVE | NativeMethods.SWP_NOSIZE); } catch { }
+        }
+
+        protected override void OnActivated(EventArgs e)
+        {
+            base.OnActivated(e);
+            // 點工作列圖示或點看板時，釘在桌面模式也暫時浮上來
+            if (loaded && Cfg.PinMode == "desktop" && !peek) BeginInvoke(new Action(BringUp));
         }
 
         protected override void OnShown(EventArgs e)
@@ -1123,8 +1165,14 @@ namespace Mello
 
         void ToggleBoard()
         {
-            if (Visible && Form.ActiveForm == this) Hide();
+            if (Visible && WindowState != FormWindowState.Minimized && Form.ActiveForm == this) HideBoard();
             else ShowBoard();
+        }
+
+        void HideBoard()
+        {
+            if (Cfg.TaskbarIcon) WindowState = FormWindowState.Minimized;
+            else Hide();
         }
 
         protected override void OnFormClosing(FormClosingEventArgs e)
@@ -1132,8 +1180,8 @@ namespace Mello
             if (!exiting && e.CloseReason == CloseReason.UserClosing)
             {
                 e.Cancel = true;
-                Hide();
-                if (!hintShown)
+                HideBoard();
+                if (!hintShown && !Cfg.TaskbarIcon)
                 {
                     hintShown = true;
                     tray.ShowBalloonTip(3000, "Mello 仍在執行", "看板已收到系統匣。點系統匣圖示或按 Ctrl+Alt+B 叫回。", ToolTipIcon.Info);
@@ -1526,6 +1574,11 @@ namespace Mello
             {
                 if (dlg.ShowDialog() != DialogResult.OK) return;
                 if (dlg.AutoStartChoice != AutoStart) AutoStart = dlg.AutoStartChoice;
+                if (ShowInTaskbar != Cfg.TaskbarIcon)
+                {
+                    ShowInTaskbar = Cfg.TaskbarIcon;          // 會重建視窗
+                    if (!Cfg.TaskbarIcon && WindowState == FormWindowState.Minimized) { WindowState = FormWindowState.Normal; Hide(); }
+                }
                 ApplyLook();
                 Dirty(true);
                 UpdateBackupLabel(null);
@@ -2255,7 +2308,7 @@ namespace Mello
     {
         Settings cfg;
         TextBox tDir;
-        CheckBox chkAuto, chkDone, chkStart;
+        CheckBox chkAuto, chkDone, chkStart, chkTaskbar;
         NumericUpDown nKeep, nRemind, nColW;
         TrackBar tOpacity;
         Label lOpacity;
@@ -2340,6 +2393,8 @@ namespace Mello
 
             chkDone = new CheckBox { Text = "顯示已完成的便籤", Left = X, Top = y, AutoSize = true, Checked = s.ShowDone };
             Controls.Add(chkDone); y += S(28);
+            chkTaskbar = new CheckBox { Text = "在工作列顯示圖示（按關閉鈕會最小化到工作列）", Left = X, Top = y, AutoSize = true, Checked = s.TaskbarIcon };
+            Controls.Add(chkTaskbar); y += S(28);
             chkStart = new CheckBox { Text = "開機自動啟動", Left = X, Top = y, AutoSize = true, Checked = autoStart };
             Controls.Add(chkStart); y += S(40);
 
@@ -2360,6 +2415,7 @@ namespace Mello
                 cfg.ShowDone = chkDone.Checked;
                 cfg.AskedBackup = true;
                 AutoStartChoice = chkStart.Checked;
+                cfg.TaskbarIcon = chkTaskbar.Checked;
             };
             Controls.Add(ok); Controls.Add(cancel);
             AcceptButton = ok; CancelButton = cancel;
