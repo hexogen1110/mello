@@ -1,37 +1,47 @@
-# 更新紀錄（Changelog）
+# Changelog
 
-版號採用語意化版本（[SemVer](https://semver.org/lang/zh-TW/)）。
+Versions follow [Semantic Versioning](https://semver.org/).
+
+## v1.4.0 — 2026-12-16
+### Added
+- English UI, now the default. Traditional Chinese (繁體中文) can be chosen in **Settings → Language** and applies right away.
+- Dates follow the UI language (for example `12/15 (Tue)` or `12/15 (週二)`).
+
+### Changed
+- New logo: a solid-color frame around a black "M" drawn as a heartbeat line, replacing the yellow and blue note.
+- README, CHANGELOG, `.gitignore` and `build.bat` messages are now in English.
+- On a fresh install, the default lists and welcome notes follow the UI language. Existing list names and notes are kept as they are.
 
 ## v1.3.0 — 2026-12-16
-### 新增
-- **iOS（淺色）主題**：系統灰背景、白色圓角欄位、無框便籤配柔和陰影、彩色小圖示標題、藍色工具列文字。
-- **Winamp（深色經典）主題**：金屬灰工具列、立體（bevel）欄位邊框、黑底綠字 LCD 欄標題和狀態列、黃色數字。
+### Added
+- **iOS (light) theme**: system gray background, rounded white columns, borderless cards with soft shadows, icon-style list headers and blue toolbar text.
+- **Winamp (classic dark) theme**: metallic toolbar, beveled columns, black LCD-style list headers and status bar with green text and yellow counts.
 
-### 變更
-- **Y2K 主題改成以銀色為主**，改名為「Y2K（千禧銀）」：銀灰鉻面漸層背景、銀色光澤膠囊標題（類別色改用小圓點）、銀藍色系調色盤，拿掉粉紅與粉紫。
-- 主題順序：預設、iOS、暗色（午夜）、Winamp、Y2K。
+### Changed
+- **The Y2K theme is now silver** and renamed "Y2K (millennium silver)": silver chrome gradient background, glossy silver pill headers (the list color appears as a small dot) and a silver and ice-blue palette, with no pink or purple.
+- Theme order: Default, iOS, Dark, Winamp, Y2K.
 
 ## v1.2.0 — 2026-12-16
-### 新增
-- 在 Windows 工作列（taskbar）顯示圖示，點一下就能切回看板；「釘在桌面」模式下也會顯示。
-- 新圖示：黃色便籤加上 M 字，內含多種尺寸（16–256 px），exe 本身、工作列、系統匣都會用到。
-- 設定新增「在工作列顯示圖示」選項，預設開啟。
+### Added
+- A Windows taskbar icon: click it to bring the board back. It also shows in On desktop mode.
+- A new multi-size icon (16–256 px), used for the exe, the taskbar and the system tray.
+- A **Show icon on the taskbar** setting, on by default.
 
-### 變更
-- 視窗改成一般標題列，有最小化和最大化按鈕。
-- 開啟工作列圖示時，按關閉鈕（✕）會最小化到工作列，不再藏進系統匣；關閉這個選項就恢復舊行為。
-- 「釘在桌面」模式下，從工作列點開或點到看板時，看板會浮到最上層；切到其他程式後再沉回桌面。
+### Changed
+- The window has a normal title bar with minimize and maximize buttons.
+- With the taskbar icon on, the close button (✕) minimizes to the taskbar instead of hiding in the system tray. Turn the option off to get the old behavior.
+- In On desktop mode, the board rises to the front when you open it from the taskbar or click it, and sinks back when you switch to another app.
 
 ## v1.1.0 — 2026-12-11
-### 新增
-- 主題（theme）：預設（淺色柔和）、暗色（午夜）、Y2K（千禧糖果），在「設定 → 主題」切換。
-  - 暗色主題：深色便籤加上顏色條、深色標題列和捲軸（Windows 10 1809 以上）。
-  - Y2K 主題：糖果色漸層背景、光澤（glossy）便籤和欄位標題、鉻銀色工具列。
-- 版號顯示在「設定」視窗左下角。
-- 看板背景色可以一鍵還原成主題預設。
+### Added
+- Themes: Default (soft light), Dark (midnight) and Y2K, chosen in **Settings → Theme**.
+  - Dark: dark cards with a color strip, dark title bar and scroll bars (Windows 10 1809 or later).
+  - Y2K: gradient background, glossy cards and list headers, chrome toolbar.
+- The app version appears in the bottom-left corner of the **Settings** window.
+- The board color can be reset to the theme default with one click.
 
-### 變更
-- 預設外觀從深灰藍背景改為淺色柔和主題。舊版沒有自訂過的背景色，升級後會自動改用新主題。
+### Changed
+- The default look changed from a dark slate background to the soft light theme. If you had not customized the board color, it switches to the new theme automatically.
 
 ## v1.0.0 — 2026-12-11
-- 第一版（由 DeskBoard 改名為 Mello）：類別欄、拖曳、顏色、重要性、到期日與提醒、釘在桌面、雲端資料夾備份、多台電腦同步。
+- First release (DeskBoard renamed to Mello): lists, drag and drop, colors, priority, due dates and reminders, On desktop mode, backup to a cloud folder and sync between computers.

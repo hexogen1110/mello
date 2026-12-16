@@ -1,8 +1,8 @@
-# 個人資料（便籤內容）
+# Personal data (your notes)
 data.json
 data.*.json
 *.tmp
 
-# 編譯產物
+# Build output
 *.exe
 *.pdb
